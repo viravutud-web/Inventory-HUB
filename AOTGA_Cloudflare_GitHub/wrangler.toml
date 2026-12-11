@@ -1,5 +1,5 @@
 # AOTGA Inventory Hub on Cloudflare (Workers + Durable Objects). Deploy: npx wrangler deploy  (see README_TH.txt)
-name = "aotga-inventory"
+name = "inventory-hub"
 main = "dist/worker.js"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
