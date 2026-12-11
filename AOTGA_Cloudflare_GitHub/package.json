@@ -1,0 +1,7 @@
+{
+  "name": "aotga-inventory",
+  "version": "2.17.1",
+  "private": true,
+  "description": "AOTGA Inventory Hub on Cloudflare Workers (deploy: npx wrangler deploy)",
+  "devDependencies": { "wrangler": "^4.0.0" }
+}
