@@ -13,7 +13,11 @@ class_name = "AotgaServer"
 tag = "v1"
 new_sqlite_classes = ["AotgaServer"]
 
+[observability]
+enabled = true   # logs in Dashboard > Workers & Pages > (this Worker) > Observability
+
 [vars]
+INSTANCE = "main2"   # name of the data store; a NEW name starts a new, empty system (the old data stays under the old name)
 APP_URL = ""   # e.g. https://aotga-inventory.<account>.workers.dev (used in e-mails)
 # Password hashing rounds (PBKDF2-SHA256). 10000 fits the Cloudflare Free plan (10 ms CPU per request).
 # Set it once before the first Admin is created and do NOT change it afterwards (existing passwords would stop working).

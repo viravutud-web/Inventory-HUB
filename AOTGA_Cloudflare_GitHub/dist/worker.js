@@ -102,7 +102,7 @@ function readAll(p) {
 }
 function writeAll(p, buf) {
   sql.exec("DELETE FROM f WHERE p = ?", p);
-  for (let i = 0, o = 0; o < buf.length || i === 0; i++, o += CH) sql.exec("INSERT INTO f (p, i, d) VALUES (?, ?, ?)", p, i, buf.subarray(o, o + CH));
+  for (let i = 0, o = 0; o < buf.length || i === 0; i++, o += CH) sql.exec("INSERT INTO f (p, i, d) VALUES (?, ?, ?)", p, i, ab(buf.subarray(o, o + CH)));
   sql.exec("INSERT OR REPLACE INTO m (p, dir, size, mt) VALUES (?, 0, ?, ?)", p, buf.length, Date.now());
 }
 function existsSync(p) {
@@ -140,8 +140,8 @@ function appendFileSync(p, d, o) {
   const r = row(p);
   if (!r) return writeFileSync(p, add);
   const last = sql.exec("SELECT i, d FROM f WHERE p = ? ORDER BY i DESC LIMIT 1", p).toArray()[0];
-  if (last && last.d.byteLength + add.length <= CH) sql.exec("UPDATE f SET d = ? WHERE p = ? AND i = ?", Buffer2.concat([Buffer2.from(last.d), add]), p, last.i);
-  else sql.exec("INSERT INTO f (p, i, d) VALUES (?, ?, ?)", p, last ? last.i + 1 : 0, add);
+  if (last && last.d.byteLength + add.length <= CH) sql.exec("UPDATE f SET d = ? WHERE p = ? AND i = ?", ab(Buffer2.concat([Buffer2.from(last.d), add])), p, last.i);
+  else sql.exec("INSERT INTO f (p, i, d) VALUES (?, ?, ?)", p, last ? last.i + 1 : 0, ab(add));
   sql.exec("UPDATE m SET size = size + ?, mt = ? WHERE p = ?", add.length, Date.now(), p);
 }
 function mkdirSync(p, o) {
@@ -252,7 +252,7 @@ function watch() {
   }, on() {
   } };
 }
-var sql, ROM, ROMDIRS, CH, norm, parent, E, row, ROMBUF, romData, toBuf, encOf, constants, promises, fs_default;
+var sql, ROM, ROMDIRS, CH, norm, parent, E, row, ROMBUF, romData, toBuf, ab, encOf, constants, promises, fs_default;
 var init_fs = __esm({
   "shim/fs.js"() {
     sql = null;
@@ -286,6 +286,10 @@ var init_fs = __esm({
       return b;
     };
     toBuf = (d, enc) => Buffer2.isBuffer(d) ? d : d instanceof Uint8Array ? Buffer2.from(d) : Buffer2.from(String(d), typeof enc === "string" ? enc : enc && enc.encoding || "utf8");
+    ab = (v) => {
+      const u = v instanceof Uint8Array ? v : Buffer2.from(v);
+      return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+    };
     encOf = (o) => typeof o === "string" ? o : o && o.encoding;
     constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
     promises = {};
@@ -2601,7 +2605,7 @@ import { DurableObject } from "cloudflare:workers";
 import process2 from "node:process";
 
 // src/rom.js
-var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.17.1",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
+var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.18.1",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
@@ -7025,8 +7029,13 @@ var AotgaServer = class extends DurableObject {
   async fetch(request2) {
     if (!S.app) return new Response("server not ready", { status: 503 });
     const x = toNode(request2);
-    S.app(x.req, x.res);
-    x.feed();
+    try {
+      S.app(x.req, x.res);
+      x.feed();
+    } catch (e) {
+      console.error("[AOTGA] request failed", request2.method, new URL(request2.url).pathname, e && e.stack || e);
+      return new Response(JSON.stringify({ error: "server error" }), { status: 500 });
+    }
     if (request2.signal) request2.signal.addEventListener("abort", x.closed);
     return x.out;
   }
@@ -7038,7 +7047,7 @@ var entry_default = {
       u.protocol = "https:";
       return Response.redirect(u.toString(), 301);
     }
-    return env.AOTGA.get(env.AOTGA.idFromName("main")).fetch(request2);
+    return env.AOTGA.get(env.AOTGA.idFromName(String(env.INSTANCE || "main"))).fetch(request2);
   }
 };
 export {
