@@ -790,6 +790,8 @@ var require_auth = __commonJS({
     var can = (u, cap) => !!u && !!ROLES[u.role] && ROLES[u.role].caps.includes(cap);
     var allOrgs = (u) => !!u && (u.role === "auditor" || u.role === "admin" || !u.orgs || u.orgs.includes("*"));
     var inScope = (u, org) => allOrgs(u) || !org || (u.orgs || []).includes(org);
+    var mmLimited = (u) => Array.isArray(u.mmOrgs) && u.mmOrgs.length && !u.mmOrgs.includes("*") && u.role !== "admin" && u.role !== "auditor";
+    var mmScope = (u, org) => inScope(u, org) && (!mmLimited(u) || !org || u.mmOrgs.includes(org));
     function pwProblem(pw, emp) {
       pw = String(pw || "");
       if (pw.length < 8) return "\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19\u0E15\u0E49\u0E2D\u0E07\u0E21\u0E35\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E19\u0E49\u0E2D\u0E22 8 \u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23";
@@ -860,7 +862,7 @@ var require_auth = __commonJS({
     };
     var DATA_NEED = { stock: ["search", "p2-compare", "p3-risk", "phase3", "p3-value", "p3-aging", "p3-turn"], minmax: ["p2-compare", "p3-risk", "phase3"], txn: ["phase3", "p3-recv", "p3-cost", "p3-aging", "p3-turn"] };
     var dataAllowed = (u, kind) => userMenus(u).some((m) => DATA_NEED[kind].includes(m));
-    var pub = (u) => ({ codes: Array.isArray(u.codes) ? u.codes : ["*"], activeOnly: !!u.activeOnly, menus: userMenus(u), menusLimited: limited(u), catApproval: OPT.catApproval, empId: u.empId, name: u.name || "", email: u.email || "", role: u.role, roleLabel: (ROLES[u.role] || {}).label, caps: (ROLES[u.role] || { caps: [] }).caps, orgs: allOrgs(u) ? ["*"] : u.orgs || [], mustChange: !!u.mustChange });
+    var pub = (u) => ({ mmOrgs: Array.isArray(u.mmOrgs) && u.mmOrgs.length ? u.mmOrgs : ["*"], codes: Array.isArray(u.codes) ? u.codes : ["*"], activeOnly: !!u.activeOnly, menus: userMenus(u), menusLimited: limited(u), catApproval: OPT.catApproval, empId: u.empId, name: u.name || "", email: u.email || "", role: u.role, roleLabel: (ROLES[u.role] || {}).label, caps: (ROLES[u.role] || { caps: [] }).caps, orgs: allOrgs(u) ? ["*"] : u.orgs || [], mustChange: !!u.mustChange });
     var validEmp = (s) => /^[A-Za-z0-9]{3,20}$/.test(String(s || ""));
     var validEmail = (s) => !s || /^[^\s@<>()]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/.test(String(s));
     var BUSINESS_DOCS = /^config\/(stock|minmax|txn|dataset|labels|taxonomy|growth)$/;
@@ -886,7 +888,7 @@ var require_auth = __commonJS({
       if (can(u, "settings") && SETTINGS_DOCS.test(p)) return "";
       return "\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C " + ((ROLES[u.role] || {}).label || u.role) + " \u0E41\u0E01\u0E49\u0E44\u0E02\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49";
     }
-    module.exports = { DATA_MENUS, DEFAULT_ROLE_MENUS, menuCaps, OPT, roleMenus, userMenus, dataAllowed, ROLES, can, allOrgs, inScope, pwProblem, tempPassword, hashPw, safeEq, setPassword, checkPassword, makeToken, readToken, cookie, pub, validEmp, validEmail, canRead, writeProblem };
+    module.exports = { mmLimited, mmScope, DATA_MENUS, DEFAULT_ROLE_MENUS, menuCaps, OPT, roleMenus, userMenus, dataAllowed, ROLES, can, allOrgs, inScope, pwProblem, tempPassword, hashPw, safeEq, setPassword, checkPassword, makeToken, readToken, cookie, pub, validEmp, validEmail, canRead, writeProblem };
   }
 });
 
@@ -1339,7 +1341,7 @@ var require_alerts = __commonJS({
       const res = [];
       const today = bkk().toISOString().slice(0, 10);
       for (const [id, u] of recipients(c)) {
-        const rows = all.filter((r) => A.inScope(u, r.org));
+        const rows = all.filter((r) => (A.mmScope || A.inScope)(u, r.org));
         const n = (k) => rows.filter((r) => r.status === k).length;
         if (!rows.length) {
           res.push({ empId: id, email: u.email, rows: 0, sent: false, note: "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E43\u0E19 Org. \u0E02\u0E2D\u0E07\u0E1C\u0E39\u0E49\u0E23\u0E31\u0E1A" });
@@ -1550,7 +1552,10 @@ var require_server = __commonJS({
         return { pending: adminRequest(user, "settings", { path: p, data: next, before: prev || null, diff: settingsDiff(p, prev, next) }) };
       }
       const gk = op !== "delete" && next ? POL.gatedKind(p) : "";
-      if (gk && !A.can(user, "approve")) return { pending: uploadRequest(user, gk, p, next, prev) };
+      if (gk && !A.can(user, "approve")) {
+        const ids = ORG_KINDS.includes(gk) ? uploadRequestsByOrg(user, gk, p, next, prev) : [uploadRequest(user, gk, p, next, prev)];
+        return { pending: ids.join(", ") || "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19" };
+      }
       const changes = [];
       if (/^files\/[^/]+$/.test(p) && next) {
         next.by = user.empId;
@@ -1621,8 +1626,11 @@ var require_server = __commonJS({
     var UP_LABEL = { value: "\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D (Value Report)", minmax: "Min / Max", txn: "Transaction", erp: "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E23\u0E2B\u0E31\u0E2A ERP (Master Item)" };
     function uploadSummary(kind, next, prev) {
       const rd = (d) => d && d.assetId && store.readAssetJSON(d.assetId) || null;
+      return kind === "value" || kind === "minmax" ? uploadSummaryObj(kind, rd(next), rd(prev)) : uploadSummaryObj(kind, next, prev);
+    }
+    function uploadSummaryObj(kind, next, prev) {
       if (kind === "value" || kind === "minmax") {
-        const a = rd(next), b = rd(prev);
+        const a = next, b = prev;
         const orgs = [];
         const sz = (o, k) => !o ? null : k === "value" ? { rows: (o.rows || []).length, value: Math.round((o.rows || []).reduce((s, r) => s + (+r[3] || 0), 0)), file: o.file || "", date: o.asOf || "" } : { rows: Object.values(o.subs || {}).reduce((s, x) => s + (x.rows || []).length, 0), file: Object.values(o.subs || {}).map((x) => x.file).filter(Boolean)[0] || "", date: Object.values(o.subs || {}).map((x) => x.date).sort().pop() || "" };
         for (const [o, d] of Object.entries(a && a.orgs || {})) {
@@ -1636,6 +1644,54 @@ var require_server = __commonJS({
         return { orgs: Object.entries(o).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(q[k])).map(([k, v]) => ({ org: k, rows: v.n, from: v.from, to: v.to, before: q[k] ? { rows: q[k].n } : null })) };
       }
       return { file: next && (next.file || ""), items: next && (next.items || next.count || "") };
+    }
+    var ORG_KINDS = ["value", "minmax", "txn"];
+    function uploadRequestsByOrg(user, kind, p, next, prev) {
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const rd = (d) => d && d.assetId && store.readAssetJSON(d.assetId) || null;
+      let parts = [];
+      if (kind === "txn") {
+        const N = next && next.orgs || {}, O = prev && prev.orgs || {};
+        parts = Object.keys(N).filter((o) => !same(N[o], O[o])).map((o) => [o, N[o], O[o] || null]);
+      } else {
+        const N = rd(next), O = rd(prev) || {};
+        if (!N || !N.orgs) return [uploadRequest(user, kind, p, next, prev)];
+        parts = Object.keys(N.orgs).filter((o) => !same(N.orgs[o], (O.orgs || {})[o])).map((o) => [o, N.orgs[o], (O.orgs || {})[o] || null]);
+      }
+      if (!parts.length) return [];
+      const now = (/* @__PURE__ */ new Date()).toISOString(), changes = [], ids = [], newOrgs = [];
+      for (const [o, part, before] of parts) {
+        const dup = Object.values(S2.db).find((x) => x && x.type === "upload" && x.path === p && x.status === "pending" && x.partOrg === o && same(kind === "txn" ? x.part : (store.readAssetJSON(x.partId) || {}).part, part));
+        if (dup) continue;
+        for (const [k, x] of Object.entries(S2.db)) if (k.startsWith("requests/") && x && x.type === "upload" && x.path === p && x.status === "pending" && (x.org === o || !x.partOrg && x.data)) saveReq({ ...x, status: "cancelled", history: (x.history || []).concat([{ at: now, who: user.empId, action: "\u0E41\u0E17\u0E19\u0E17\u0E35\u0E48\u0E14\u0E49\u0E27\u0E22\u0E44\u0E1F\u0E25\u0E4C\u0E43\u0E2B\u0E21\u0E48\u0E02\u0E2D\u0E07 Org. " + o }]) }, changes);
+        const sum = kind === "txn" ? { orgs: [{ org: o, rows: part.n, from: part.from, to: part.to, before: before ? { rows: before.n } : null }] } : uploadSummaryObj(kind, { orgs: { [o]: part } }, { orgs: before ? { [o]: before } : {} });
+        const r = { id: reqId(), type: "upload", kind, path: p, partOrg: o, org: o, summary: sum, status: "pending", by: user.empId, byName: userName(user.empId), at: now, history: [{ at: now, who: user.empId, action: "\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 \u0E2A\u0E48\u0E07\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34" }] };
+        if (kind === "txn") r.part = part;
+        else r.partId = store.writeAssetJSON({ org: o, part });
+        saveReq(r, changes);
+        ids.push(r.id);
+        newOrgs.push(o);
+      }
+      if (!ids.length) return ids;
+      store.saveDb();
+      broadcast(changes);
+      const orgs = newOrgs;
+      audit(user.empId, "business", "\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E2A\u0E48\u0E07\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34", { req: ids.join(","), kind, orgs: orgs.join(", ") });
+      for (const [id, u] of Object.entries(S2.users)) if (u.active !== false && u.email && A.can(u, "approve") && orgs.some((o) => A.inScope(u, o)))
+        sendMail(u.email, "AOTGA Inventory: \u0E21\u0E35\u0E01\u0E32\u0E23\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 " + UP_LABEL[kind] + " \u0E23\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 " + orgs.length + " \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23", "\u0E40\u0E23\u0E35\u0E22\u0E19 " + (u.name || id) + "\n\n" + userName(user.empId) + " \u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 " + UP_LABEL[kind] + " \u0E02\u0E2D\u0E07 Org. " + orgs.join(", ") + '\n\n\u0E40\u0E02\u0E49\u0E32\u0E23\u0E30\u0E1A\u0E1A \u203A Approvals \u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E17\u0E35\u0E25\u0E30\u0E44\u0E1F\u0E25\u0E4C \u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E14 "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14"' + (CFG.appUrl ? "\n" + CFG.appUrl : ""));
+      return ids;
+    }
+    function applyOrgPart(r, changes) {
+      const cur = S2.db[r.path] || {};
+      if (r.kind === "txn") {
+        F.setDoc(r.path, { ...cur, orgs: { ...cur.orgs || {}, [r.partOrg]: r.part }, at: (/* @__PURE__ */ new Date()).toISOString() }, changes);
+        return;
+      }
+      const blob = cur.assetId && store.readAssetJSON(cur.assetId) || { orgs: {} };
+      const pj = store.readAssetJSON(r.partId);
+      if (!pj) throw err(410, "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E02\u0E2D\u0E07\u0E04\u0E33\u0E02\u0E2D\u0E19\u0E35\u0E49\u0E41\u0E25\u0E49\u0E27");
+      const orgs = { ...blob.orgs || {}, [r.partOrg]: pj.part };
+      F.setDoc(r.path, { ...cur, assetId: store.writeAssetJSON({ ...blob, orgs }), at: (/* @__PURE__ */ new Date()).toISOString(), stations: Object.keys(orgs).length }, changes);
     }
     function uploadRequest(user, kind, p, next, prev) {
       const now = (/* @__PURE__ */ new Date()).toISOString(), changes = [];
@@ -1659,7 +1715,8 @@ var require_server = __commonJS({
         broadcast(changes);
       } else if (r.type === "trash") F.setHidden("files/" + r.fileId, true, approver, "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E04\u0E33\u0E02\u0E2D " + r.id);
       else if (r.type === "upload") {
-        F.setDoc(r.path, r.data, changes);
+        if (r.partOrg) applyOrgPart(r, changes);
+        else F.setDoc(r.path, r.data, changes);
         store.saveDb();
         broadcast(changes);
         audit(approver, "business", "\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 (\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14)", { doc: r.path, req: r.id, maker: r.by, orgs: r.org });
@@ -1797,7 +1854,7 @@ var require_server = __commonJS({
         const pw2 = A.tempPassword();
         const now = (/* @__PURE__ */ new Date()).toISOString();
         const mn = cleanMenus(b.menus, b.role, b.menuNote);
-        const x2 = { name: String(b.name || "").slice(0, 80), email: String(b.email || "").slice(0, 200), role: b.role, orgs: cleanOrgs(b.orgs), menus: mn.menus, menuNote: mn.note, codes: cleanCodes(b.codes), activeOnly: !!b.activeOnly, active: true, tv: 0, created: now, createdBy: actor.empId };
+        const x2 = { name: String(b.name || "").slice(0, 80), email: String(b.email || "").slice(0, 200), role: b.role, orgs: cleanOrgs(b.orgs), menus: mn.menus, menuNote: mn.note, codes: cleanCodes(b.codes), activeOnly: !!b.activeOnly, mmOrgs: cleanOrgs(b.mmOrgs), active: true, tv: 0, created: now, createdBy: actor.empId };
         A.setPassword(x2, pw2, true);
         x2.initExp = initExp();
         U[b.empId] = x2;
@@ -1953,6 +2010,13 @@ var require_server = __commonJS({
           x.codes = c;
         }
       }
+      if (b.mmOrgs) {
+        const o = cleanOrgs(b.mmOrgs);
+        if (JSON.stringify(o) !== JSON.stringify(x.mmOrgs || ["*"])) {
+          what.mmOrgs = [(x.mmOrgs || ["*"]).join(","), o.join(",")];
+          x.mmOrgs = o;
+        }
+      }
       if (b.activeOnly != null && !!b.activeOnly !== !!x.activeOnly) {
         what.activeOnly = [!!x.activeOnly, !!b.activeOnly];
         x.activeOnly = !!b.activeOnly;
@@ -1979,13 +2043,13 @@ var require_server = __commonJS({
       x.changed = (/* @__PURE__ */ new Date()).toISOString();
       x.changedBy = actor.empId;
       saveU();
-      if (Object.keys(what).length) say(actor.empId, "permission", what.role ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C" : what.menus ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E21\u0E19\u0E39\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19" : what.codes || what.activeOnly ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E25\u0E38\u0E48\u0E21\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19" : what.active ? what.active[1] ? "\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" : "\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" : what.orgs ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07" : what.password ? "\u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19" : "\u0E41\u0E01\u0E49\u0E44\u0E02\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49", { target: id, change: what });
+      if (Object.keys(what).length) say(actor.empId, "permission", what.role ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C" : what.menus ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E21\u0E19\u0E39\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19" : what.codes || what.activeOnly ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E01\u0E25\u0E38\u0E48\u0E21\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19" : what.mmOrgs ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19 Min/Max" : what.active ? what.active[1] ? "\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" : "\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" : what.orgs ? "\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07" : what.password ? "\u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19" : "\u0E41\u0E01\u0E49\u0E44\u0E02\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49", { target: id, change: what });
       return { ok: true, tempPassword: pw || void 0, mailed };
     }
     var adminNeedsApproval = (u) => A.can(u, "users") && Object.entries(S2.users).some(([k, x]) => k !== u.empId && x.active !== false && A.can({ ...x, empId: k }, "approve"));
     var userBrief = (id) => {
       const x = S2.users[id];
-      return x ? { empId: id, name: x.name, email: x.email, role: x.role, orgs: x.orgs, menus: Array.isArray(x.menus) ? x.menus : ["*"], codes: Array.isArray(x.codes) ? x.codes : ["*"], activeOnly: !!x.activeOnly, active: x.active !== false } : null;
+      return x ? { empId: id, name: x.name, email: x.email, role: x.role, orgs: x.orgs, mmOrgs: Array.isArray(x.mmOrgs) ? x.mmOrgs : ["*"], menus: Array.isArray(x.menus) ? x.menus : ["*"], codes: Array.isArray(x.codes) ? x.codes : ["*"], activeOnly: !!x.activeOnly, active: x.active !== false } : null;
     };
     function settingsDiff(p, a, b) {
       a = a || {};
@@ -2233,11 +2297,12 @@ var require_server = __commonJS({
             if (j && (j.orgs || j.st || j.rows && (j.org || j.subinv))) return send(res, 403, { error: "\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13\u0E14\u0E39\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49" });
           }
         }
-        if (!A.allOrgs(user)) {
+        const isMM = S2.db["config/minmax"] && S2.db["config/minmax"].assetId === id;
+        if (!A.allOrgs(user) || isMM && A.mmLimited(user)) {
           const j = store.readAssetJSON(id);
           if (!j) return send(res, 404, {});
           if (j.orgs && typeof j.orgs === "object") {
-            j.orgs = Object.fromEntries(Object.entries(j.orgs).filter(([k]) => A.inScope(user, k)));
+            j.orgs = Object.fromEntries(Object.entries(j.orgs).filter(([k]) => isMM ? A.mmScope(user, k) : A.inScope(user, k)));
             return send(res, 200, j);
           }
           const org = j.st || (j.org && !j.rows ? null : j.org);
@@ -2371,7 +2436,7 @@ var require_server = __commonJS({
       }
       if (p === "/api/users" && M3 === "GET") {
         if (!A.can(user, "users") && !A.can(user, "userReport")) need(user, "users");
-        return send(res, 200, Object.entries(S2.users).map(([id, x]) => ({ menus: Array.isArray(x.menus) ? x.menus : ["*"], menuNote: x.menuNote || "", codes: Array.isArray(x.codes) ? x.codes : ["*"], activeOnly: !!x.activeOnly, empId: id, name: x.name, email: x.email || "", role: x.role, roleLabel: (A.ROLES[x.role] || {}).label, orgs: x.role === "auditor" || x.role === "admin" ? ["*"] : x.orgs || ["*"], active: x.active !== false, mustChange: !!x.mustChange, lastLogin: x.lastLogin || "", created: x.created || "", createdBy: x.createdBy || "", changed: x.changed || "", changedBy: x.changedBy || "" })));
+        return send(res, 200, Object.entries(S2.users).map(([id, x]) => ({ mmOrgs: Array.isArray(x.mmOrgs) ? x.mmOrgs : ["*"], menus: Array.isArray(x.menus) ? x.menus : ["*"], menuNote: x.menuNote || "", codes: Array.isArray(x.codes) ? x.codes : ["*"], activeOnly: !!x.activeOnly, empId: id, name: x.name, email: x.email || "", role: x.role, roleLabel: (A.ROLES[x.role] || {}).label, orgs: x.role === "auditor" || x.role === "admin" ? ["*"] : x.orgs || ["*"], active: x.active !== false, mustChange: !!x.mustChange, lastLogin: x.lastLogin || "", created: x.created || "", createdBy: x.createdBy || "", changed: x.changed || "", changedBy: x.changedBy || "" })));
       }
       const userRoute = async (op, b) => {
         need(user, "users");
@@ -2478,7 +2543,7 @@ var require_server = __commonJS({
         const c = AL.cfg();
         const rows = AL.riskRows(c);
         const rec = AL.recipients(c).map(([id, u2]) => {
-          const mine = rows.filter((r) => A.inScope(u2, r.org));
+          const mine = rows.filter((r) => A.mmScope(u2, r.org));
           return { empId: id, name: u2.name || "", email: u2.email, orgs: A.allOrgs(u2) ? ["*"] : u2.orgs || [], out: mine.filter((r) => r.status === "out").length, low: mine.filter((r) => r.status === "low").length, over: mine.filter((r) => r.status === "over").length };
         });
         const skipped = c.users.filter((id) => !rec.some((r) => r.empId === id)).map((id) => ({ empId: id, why: !S2.users[id] ? "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" : S2.users[id].active === false ? "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E16\u0E39\u0E01\u0E1B\u0E34\u0E14" : !S2.users[id].email ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E2D\u0E35\u0E40\u0E21\u0E25" : "\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25" }));
@@ -2605,7 +2670,7 @@ import { DurableObject } from "cloudflare:workers";
 import process2 from "node:process";
 
 // src/rom.js
-var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.18.2",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
+var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.18.7",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
@@ -2834,6 +2899,17 @@ main .wrap{padding-block:18px 60px}
 .stbox.nofile{background:var(--surface-2);border-style:dashed}.stbox.nofile>b{color:#C3CCDA}
 .tbl.cmp td.nf{color:#C3CCDA;background:var(--surface-2)}
 .drawer.wide{width:min(980px,100%)}
+.drawer.mv{width:min(760px,100%)}.mv .dbody{display:flex;flex-direction:column;gap:12px}
+.mvmeta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:13px;color:var(--muted)}.mvmeta b{color:var(--ink)}
+.mvtag{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:600;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.mvk{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.mvk>div{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--surface)}
+.mvk span{display:block;font-size:12px;color:var(--muted)}.mvk b{display:block;font-size:19px;margin:2px 0}.mvk b.r{color:#C2453A}.mvk b.g{color:#2E8A5C}.mvk small{font-size:11.5px;color:var(--muted)}
+.mvh{margin:0 0 6px;font-size:14px}.mvchart{width:100%;height:auto;display:block}.mvg line{stroke:var(--line);stroke-width:1}.mvg line.d{stroke-dasharray:3 3}
+.mvy text{font-size:10px;fill:var(--muted);text-anchor:end}.mvx{font-size:10px;fill:var(--muted);text-anchor:middle}.mvo{font-size:9px;fill:#2E8A5C;text-anchor:middle}.mvo.r{fill:#C2453A}
+.mv .lgd{display:flex;gap:14px;font-size:12px;color:var(--muted)}.mv .lgd i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.mv td.rd{color:#C2453A;font-weight:600}.mv td.gr{color:#2E8A5C;font-weight:600}.mv td.bl{color:#3F63C4;font-weight:600}
+.mvtip{border:1px solid #E8C66A;background:#FFF8E1;border-radius:10px;padding:10px 12px;font-size:13px;color:#5C4813}.mvtip ul{margin:6px 0 0;padding-left:18px}.mvtip li{margin:3px 0}
+@media (max-width:640px){.mvk{grid-template-columns:repeat(2,1fr)}}
 .dtitle{font-size:18px;color:#1B3383;margin:0 0 2px}
 .dhead .btn{flex:none}
 .dashhead{display:flex;justify-content:space-between;gap:16px;align-items:flex-end;flex-wrap:wrap}
@@ -2921,7 +2997,7 @@ main .wrap{padding-block:18px 60px}
 .orgsel select{border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:14px;background:var(--surface);color:var(--ink)}
 .btn.danger{background:#C2453A;border-color:#C2453A;color:#fff}
 .tbl .acts{white-space:nowrap}
-.live{display:inline-flex;align-items:center;gap:6px;color:#21714A}.live i{width:7px;height:7px;border-radius:50%;background:#2E8A5C;animation:blink 2s infinite}
+.dataat{color:#1E6FA8;font-size:12px}.live{display:inline-flex;align-items:center;gap:6px;color:#21714A}.live i{width:7px;height:7px;border-radius:50%;background:#2E8A5C;animation:blink 2s infinite}
 .bugrp{margin-bottom:10px}
 .buh{all:unset;cursor:pointer;display:flex;justify-content:space-between;width:100%;box-sizing:border-box;padding:4px 8px;margin:4px 0;border-radius:6px;background:#EAF6FD;font-size:13px;color:#1B3383}
 .buh:hover{background:#DDF3FD}.buh span{font-family:var(--f-mono)}
@@ -3039,7 +3115,7 @@ td.uact{white-space:nowrap}td.uact .btn{margin-left:4px}
 .uprow.s-ok{background:#F0FAF4;border-color:#BFE3CC}.uprow.s-err{background:#FDF1F0;border-color:#F0C2BD;color:#8A1C14}.uprow.s-confirm{background:#FFF8EA;border-color:#F2D9A6}
 .upbar{display:block;height:6px;border-radius:3px;background:var(--surface-2);margin-top:4px;overflow:hidden}.upbar i{display:block;height:100%;background:#3B5BDB}
 @media (max-width:700px){.uprow{grid-template-columns:28px 1fr}.uprow .upm{grid-column:1/3}}
-.rq{display:flex;flex-direction:column;gap:4px}.rqh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.rqd{font-size:13.5px;background:var(--surface-2);border-radius:8px;padding:8px 10px}
+.rq{display:flex;flex-direction:column;gap:4px}.upwarn{background:#FFF6E5;border:1px solid #F2D7A8;color:#7A4A0A;border-radius:8px;padding:8px 10px;font-size:13px}.uprow.s-warn{background:#FFF8EA;border-color:#F2D9A6}.apgrp{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 2px;padding:8px 12px;border-radius:10px;background:#EEF6FC;color:#1B3383}.apgrp .muted{font-size:12.5px}.apgrp .btn{margin-left:auto}.rqh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.rqd{font-size:13.5px;background:var(--surface-2);border-radius:8px;padding:8px 10px}
 .rqhist{font-size:12.5px}.rqhist div{padding:2px 0}
 .rolebdg{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;color:#fff;background:#7A88A3}
 .rolebdg.r-viewer{background:#5C7CFA}.rolebdg.r-staff{background:#12A4A9}.rolebdg.r-approver{background:#F0883E}.rolebdg.r-admin{background:#1B3383}.rolebdg.r-auditor{background:#8B5CF6}
@@ -3354,6 +3430,7 @@ details.card summary{cursor:pointer}
     const j = await api('POST', '/api/db', { op, path: p, data: d });
     if (j.pending) {
       window.toast && toast(/^config\\/(access|alerts|txncfg)$/.test(p) ? '\u0E2A\u0E48\u0E07\u0E01\u0E32\u0E23\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E40\u0E02\u0E49\u0E32\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E41\u0E25\u0E49\u0E27 (\u0E04\u0E33\u0E02\u0E2D ' + j.pending + ') \xB7 \u0E21\u0E35\u0E1C\u0E25\u0E40\u0E21\u0E37\u0E48\u0E2D Approver \u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \xB7 \u0E14\u0E39\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E17\u0E35\u0E48 \u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C' : '\u0E2A\u0E48\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E02\u0E49\u0E32\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E41\u0E25\u0E49\u0E27 (\u0E04\u0E33\u0E02\u0E2D ' + j.pending + ') \xB7 \u0E17\u0E38\u0E01\u0E04\u0E19\u0E08\u0E30\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E43\u0E2B\u0E21\u0E48\u0E40\u0E21\u0E37\u0E48\u0E2D Approver \u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \xB7 \u0E14\u0E39\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E17\u0E35\u0E48\u0E40\u0E21\u0E19\u0E39 Approvals', 6000);
+      if (window.__upBusy) { window.__upPending = true; return; } /* Upload Center still has files in its queue: reload when it is done */
       clearTimeout(pendT); pendT = setTimeout(() => { if (((window.__ME || {}).caps || []).includes('requests')) location.hash = 'approvals'; location.reload(); }, 3500); // show the data everyone sees (and the request)
       return;
     }
@@ -4481,7 +4558,7 @@ async function applyPreview(localOnly) {
 // ---------- export ----------
 // on claude.ai use the downloads capability; when the page is opened as a file on a PC, a normal browser download works
 async function saveFile(filename, data, mime) {
-  if (!cap('export')) { toast('\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13 (Viewer) \u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49'); return; }
+  if (!cap('export')) { toast('\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13' + (window.__ME && window.__ME.roleLabel ? ' (' + window.__ME.roleLabel + ')' : '') + ' \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \xB7 \u0E43\u0E2B\u0E49 Admin \u0E15\u0E34\u0E4A\u0E01 \u201C\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u201D \u0E02\u0E2D\u0E07\u0E01\u0E25\u0E38\u0E48\u0E21\u0E19\u0E35\u0E49\u0E43\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C'); return; }
   if (window.__SERVER) fetch('/api/audit-event', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AOTGA': '1' }, body: JSON.stringify({ action: 'export', file: filename, view: S.view }) }).catch(() => {});
   const cl = window.__claudeShim || window.claude; const dl = cl && cl.use ? await cl.use('downloads') : null;
   if (dl) return dl.save({ filename, data });
@@ -4887,9 +4964,10 @@ async function handleReportFiles(files, opts = {}) {
             continue;
           }
           const st = stationFor(r.org, r.subinv);
+          const warn = fileWarn(r, st); /* checked against the data already in the system, before it is replaced */
           if (r.kind === 'value') { S.stockOrgs[st] = { file: r.file, asOf: r.date, org: r.org, rows: r.rows, check: r.check }; stockChanged = true; await archiveUpload(file, text, { kind: 'value', org: r.org, station: st, period: periodOf(r.date), rows: r.rows.length, value: r.rows.reduce((x, y) => x + y[3], 0) }, S.stockOrgs[st]); }
           else { const o = S.mmOrgs[st] || (S.mmOrgs[st] = { subs: {} }); o.subs[r.subinv || 'ALL'] = { file: r.file, date: r.date, org: r.org, subinv: r.subinv, rows: r.rows }; mmChanged = true; await archiveUpload(file, text, { kind: 'minmax', org: r.org, station: st, period: periodOf(r.date), rows: r.rows.length, note: r.subinv }, o.subs[r.subinv || 'ALL']); }
-          done.push((r.kind === 'value' ? '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D ' : 'Min/Max ') + 'Org. ' + r.org + (st !== r.org ? ' \u2192 \u0E2A\u0E16\u0E32\u0E19\u0E35 ' + st : '') + ' \xB7 ' + r.rows.length.toLocaleString() + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 ' + file.name);
+          done.push((r.kind === 'value' ? '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D ' : 'Min/Max ') + 'Org. ' + r.org + (st !== r.org ? ' \u2192 \u0E2A\u0E16\u0E32\u0E19\u0E35 ' + st : '') + ' \xB7 ' + r.rows.length.toLocaleString() + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 ' + file.name + (warn.length ? ' \xB7 \u26A0 ' + warn.join(' \xB7 \u26A0 ') : ''));
         } else {
           // plain table: Item / Organization / On-hand Quantity
           let table, isTx = false;
@@ -5037,8 +5115,8 @@ function readAccessForm(m) {
 }
 function connectStock(db) {
   db.doc('config/access').onSnapshot(snap => { const x = snap.exists ? snap.data() : null; if (x && x.groups) { S.access = upgradeAccess(x); S.accessSaved = x.v >= 2; } S.openAll = S.access.perm.everyone.on; if (S.permEdit && JSON.stringify(S.permEdit) === JSON.stringify(S.access.perm)) S.permEdit = null; if (/^p2-/.test(S.view) && !document.activeElement?.closest?.('.grp, .stlist')) render(); }, () => {});
-  db.doc('config/stock').onSnapshot(async snap => { const x = snap.exists ? snap.data() : null; if (!x || !x.assetId || x.assetId === S.loadedStock) return; try { const j = await blobJSON(x.assetId); S.loadedStock = x.assetId; loadStockAsset(j); if (/^p[23]-|^phase/.test(S.view)) render(); } catch (e) { toast('\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); } }, () => {});
-  db.doc('config/minmax').onSnapshot(async snap => { const x = snap.exists ? snap.data() : null; if (!x || !x.assetId || x.assetId === S.loadedMM) return; try { const j = await blobJSON(x.assetId); S.loadedMM = x.assetId; S.mmOrgs = renameKeys(j.orgs); S._mmIdx = null; S.syncAt = new Date(); if (/^p[23]-|^phase/.test(S.view)) render(); } catch (e) { toast('\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 Min/Max \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); } }, () => {});
+  db.doc('config/stock').onSnapshot(async snap => { const x = snap.exists ? snap.data() : null; (S.dataAt = S.dataAt || {}).stock = x && x.at; if (!x || !x.assetId || x.assetId === S.loadedStock) return; try { const j = await blobJSON(x.assetId); S.loadedStock = x.assetId; loadStockAsset(j); if (/^p[23]-|^phase/.test(S.view)) render(); } catch (e) { toast('\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); } }, () => {});
+  db.doc('config/minmax').onSnapshot(async snap => { const x = snap.exists ? snap.data() : null; (S.dataAt = S.dataAt || {}).minmax = x && x.at; if (!x || !x.assetId || x.assetId === S.loadedMM) return; try { const j = await blobJSON(x.assetId); S.loadedMM = x.assetId; S.mmOrgs = renameKeys(j.orgs); { const mo = window.__ME && window.__ME.mmOrgs; if (mo && mo.length && !mo.includes('*')) for (const k of Object.keys(S.mmOrgs)) if (!mo.includes(k)) delete S.mmOrgs[k]; } S._mmIdx = null; S.syncAt = new Date(); if (/^p[23]-|^phase/.test(S.view)) render(); } catch (e) { toast('\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 Min/Max \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); } }, () => {});
 }
 // last issue date on a station card: from the Transaction files when this person has them,
 // otherwise asked from the server (it shares only the date, e.g. with User who has no Transaction menu)
@@ -5053,6 +5131,28 @@ async function loadLastIss(code) {
   if (S.lastIss[code]) return; S.lastIss[code] = { loading: true };
   try { const r = await fetch('/api/last-issue?codes=' + encodeURIComponent(code), { headers: { 'X-AOTGA': '1' } }); S.lastIss[code] = r.ok ? await r.json() : { orgs: {} }; } catch (e) { S.lastIss[code] = { orgs: {} }; }
   if (S.view === 'p2-compare' && !$('#drawerHost').innerHTML) render();
+}
+
+/* things to look at before a file goes in (shown in Upload Center, so a wrong file is caught before it is sent for approval) */
+function fileWarn(r, st) {
+  const w = [], d = r.date || '', today = new Date().toISOString().slice(0, 10), days = d ? Math.round((Date.parse(today) - Date.parse(d)) / 864e5) : null;
+  if (!r.rows || !r.rows.length) w.push('\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C');
+  if (days != null && days > 120) w.push('\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \u0E13 ' + d + ' (\u0E40\u0E01\u0E48\u0E32\u0E01\u0E27\u0E48\u0E32 ' + days + ' \u0E27\u0E31\u0E19)');
+  if (r.kind === 'value') {
+    const p = S.stockOrgs[st], sum = (r.rows || []).reduce((s, x) => s + (+x[3] || 0), 0);
+    if (r.check && r.check.ext && Math.abs(sum - r.check.ext) > Math.max(1, Math.abs(r.check.ext) * 0.0001)) w.push('\u0E22\u0E2D\u0E14\u0E23\u0E27\u0E21\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E14\u0E49 ' + Math.round(sum).toLocaleString() + ' \u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E22\u0E2D\u0E14\u0E17\u0E49\u0E32\u0E22\u0E23\u0E32\u0E22\u0E07\u0E32\u0E19 ' + Math.round(r.check.ext).toLocaleString() + ' (\u0E44\u0E1F\u0E25\u0E4C\u0E2D\u0E32\u0E08\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A)');
+    if (r.rows && r.rows.length && sum === 0) w.push('\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E23\u0E27\u0E21\u0E40\u0E1B\u0E47\u0E19 0');
+    if (p && !S.stockDemo) {
+      if (p.asOf && d && d < p.asOf) w.push('\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 ' + d + ' \u0E40\u0E01\u0E48\u0E32\u0E01\u0E27\u0E48\u0E32\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E22\u0E39\u0E48 (' + p.asOf + ')');
+      if (p.file === r.file && (p.rows || []).length === (r.rows || []).length) w.push('\u0E14\u0E39\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E22\u0E39\u0E48\u0E41\u0E25\u0E49\u0E27');
+      if ((p.rows || []).length > 20 && (r.rows || []).length < p.rows.length * 0.5) w.push('\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E14\u0E25\u0E07\u0E08\u0E32\u0E01 ' + p.rows.length.toLocaleString() + ' \u0E40\u0E2B\u0E25\u0E37\u0E2D ' + (r.rows || []).length.toLocaleString());
+    }
+  } else {
+    const p = S.mmOrgs[st] && S.mmOrgs[st].subs && S.mmOrgs[st].subs[r.subinv || 'ALL'];
+    if (p && p.date && d && d < p.date) w.push('\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 ' + d + ' \u0E40\u0E01\u0E48\u0E32\u0E01\u0E27\u0E48\u0E32\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E22\u0E39\u0E48 (' + p.date + ')');
+    if (p && p.file === r.file && (p.rows || []).length === (r.rows || []).length) w.push('\u0E14\u0E39\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E40\u0E14\u0E35\u0E22\u0E27\u0E01\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E22\u0E39\u0E48\u0E41\u0E25\u0E49\u0E27');
+  }
+  return w;
 }
 
 // ---------- Users & permissions hub (claude.ai link and the file on a PC) ----------
@@ -5274,10 +5374,11 @@ function riskLevel(r) { return r >= 30 ? ['\u0E2A\u0E39\u0E07', 'dup'] : r >= 15
 // ===== Min/Max risk list =====
 function viewRisk(m) {
   const T = '\u0E04\u0E27\u0E32\u0E21\u0E40\u0E2A\u0E35\u0E48\u0E22\u0E07 Min/Max', SUB = '\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E2B\u0E21\u0E14 \u0E15\u0E48\u0E33\u0E01\u0E27\u0E48\u0E32 Min \u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E01\u0E34\u0E19 Max \u0E23\u0E32\u0E22 Org. \u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E08\u0E33\u0E19\u0E27\u0E19\u0E17\u0E35\u0E48\u0E04\u0E27\u0E23\u0E40\u0E15\u0E34\u0E21\u0E41\u0E25\u0E30Org.\u0E17\u0E35\u0E48\u0E42\u0E2D\u0E19\u0E43\u0E2B\u0E49\u0E44\u0E14\u0E49';
-  const D = p3Rows(); const R = D.rows; const f = S.p3;
+  const mo = window.__ME && window.__ME.mmOrgs, mmOK = st => !mo || !mo.length || mo.includes('*') || mo.includes(st); /* Min/Max Orgs may be narrower than the Org. scope */
+  const D = p3Rows(); const R = D.rows.filter(r => mmOK(r.st)); const f = S.p3;
   if (!D.A.any) { m.innerHTML = '<div class="view"><div class="p2head"><h2>' + T + '</h2></div><div class="p2empty"><b>\u0E04\u0E38\u0E13\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E14\u0E39\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D</b>\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D Admin</div></div>'; return; }
   if (!R.length) return p3Empty(m, T, SUB);
-  const byCode = new Map(); for (const r of R) { if (!byCode.has(r.code)) byCode.set(r.code, []); byCode.get(r.code).push(r); }
+  const byCode = new Map(); for (const r of D.rows) { if (!byCode.has(r.code)) byCode.set(r.code, []); byCode.get(r.code).push(r); }
   const sts = allStations().map(s => s.code).filter(c => R.some(r => r.st === c));
   const groups = myGroups().filter(g => g.prefixes.length);
   let list = R.filter(r => inOrgSel(f.st, r.st));
@@ -5307,7 +5408,7 @@ function viewRisk(m) {
   let t; $('#rQ').oninput = e => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value; f.page = 1; render(); const el = $('#rQ'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 300); };
   m.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { f.status = b.dataset.rs; f.page = 1; render(); });
   $('#rMore') && ($('#rMore').onclick = () => { f.page++; render(); });
-  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openItem(el.dataset.code));
+  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openMove(el.dataset.code));
   $('#rExp').onclick = async () => {
     try { const X = await loadXLSX(); const ws = X.utils.aoa_to_sheet([['\u0E23\u0E2B\u0E31\u0E2A', '\u0E0A\u0E37\u0E48\u0E2D (Description)', '\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E2D\u0E07 (Long Des.)', 'Org.', '\u0E2A\u0E16\u0E32\u0E19\u0E30', '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D', '\u0E2B\u0E19\u0E48\u0E27\u0E22', 'Min', 'Max', '\u0E15\u0E49\u0E2D\u0E07\u0E40\u0E15\u0E34\u0E21 (\u0E16\u0E36\u0E07 Min)']].concat(list.map(r => [r.code, r.desc, r.long, r.st, MM_LBL[r.status], r.q, r.uom, r.mm ? r.mm.min : '', r.mm ? r.mm.max : '', r.need])));
       ws['!cols'] = [14, 40, 30, 8, 14, 9, 7, 7, 7, 9].map(w => ({ wch: w })); ws['!autofilter'] = { ref: 'A1:J' + (list.length + 1) }; const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'MinMax Risk'); await saveFile('MinMax_Risk_' + new Date().toISOString().slice(0, 10) + '.xlsx', X.write(wb, { bookType: 'xlsx', type: 'array' })); } catch (e) { if (e && e.code === 'declined') return; toast('\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08: ' + (e.code || e.message)); }
@@ -5480,7 +5581,7 @@ function viewExec(m) {
   const inSel = allSts.filter(c => inOrgSel(S.p3.org, c)), noTx = inSel.filter(c => S.stockOrgs[c] && !S.txOrgs[c]), noMM = inSel.filter(c => S.stockOrgs[c] && !S.mmOrgs[c]);
   // shown only while something is missing for the Orgs selected; gone once every Org. with stock also has Transactions and Min/Max
   const dataGap = noTx.length || noMM.length ? '<div class="banner info" style="margin:10px 0"><span class="ic">i</span><div><b>\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A</b>' + (noTx.length ? ' \xB7 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 Transaction ' + noTx.length + ' Org.: ' + esc(noTx.join(', ')) + ' (\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32 / \u0E04\u0E48\u0E32\u0E43\u0E0A\u0E49\u0E08\u0E48\u0E32\u0E22 / \u0E41\u0E19\u0E27\u0E42\u0E19\u0E49\u0E21 / Turnover \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E19\u0E31\u0E1A Org. \u0E40\u0E2B\u0E25\u0E48\u0E32\u0E19\u0E35\u0E49)' : '') + (noMM.length ? ' \xB7 \u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35 Min/Max ' + noMM.length + ' Org.: ' + esc(noMM.join(', ')) : '') + (cap('upload') ? ' \xB7 <a href="#upload">\u0E44\u0E1B\u0E17\u0E35\u0E48 Upload Center</a>' : '') + '<br><span class="muted" style="font-size:12px">\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E19\u0E35\u0E49\u0E2B\u0E32\u0E22\u0E44\u0E1B\u0E40\u0E2D\u0E07\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01 Org.</span></div></div>' : '';
-  m.innerHTML = '<div class="view dash"><div class="dashhead"><div class="p2head"><h2>' + T + '</h2><p>' + SUB + '</p></div><div class="orgsel"><label for="orgSel">Org. / \u0E2A\u0E16\u0E32\u0E19\u0E35</label>' + orgSelect('orgSel', S.p3.org, allSts) + '</div><div class="fresh"><span title="Org. \u0E17\u0E35\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D: ' + esc(Object.keys(S.stockOrgs).sort().join(', ')) + '">\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D ' + Object.keys(S.stockOrgs).length + ' Org.</span>' + (sd.length ? ' \xB7 ' + esc(fmtDate(sd[sd.length - 1])) : '') + '<br><span title="Org. \u0E17\u0E35\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C Min/Max: ' + esc(Object.keys(S.mmOrgs).sort().join(', ')) + '">Min/Max ' + Object.keys(S.mmOrgs).length + ' Org.</span>' + (md.length ? ' \xB7 ' + esc(fmtDate(md[md.length - 1])) : '') + esc(selN) + (S.syncAt ? '<br><span class="live"><i></i>\u0E2D\u0E31\u0E1E\u0E40\u0E14\u0E17\u0E2D\u0E31\u0E15\u0E42\u0E19\u0E21\u0E31\u0E15\u0E34 \xB7 ' + S.syncAt.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + '</span>' : '') + '</div></div>' +
+  m.innerHTML = '<div class="view dash"><div class="dashhead"><div class="p2head"><h2>' + T + '</h2><p>' + SUB + '</p></div><div class="orgsel"><label for="orgSel">Org. / \u0E2A\u0E16\u0E32\u0E19\u0E35</label>' + orgSelect('orgSel', S.p3.org, allSts) + '</div><div class="fresh"><span title="Org. \u0E17\u0E35\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D: ' + esc(Object.keys(S.stockOrgs).sort().join(', ')) + '">\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D ' + Object.keys(S.stockOrgs).length + ' Org.</span>' + (sd.length ? ' \xB7 ' + esc(fmtDate(sd[sd.length - 1])) : '') + '<br><span title="Org. \u0E17\u0E35\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C Min/Max: ' + esc(Object.keys(S.mmOrgs).sort().join(', ')) + '">Min/Max ' + Object.keys(S.mmOrgs).length + ' Org.</span>' + (md.length ? ' \xB7 ' + esc(fmtDate(md[md.length - 1])) : '') + esc(selN) + dataAtLine() + '</div></div>' +
     '<div class="tiles">' +
       '<button class="tile" data-dr="all"><span class="tl1">\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07\u0E23\u0E27\u0E21</span><b>\u0E3F ' + bahtM(totalVal) + '</b><span class="tl2">' + R.filter(r => r.q > 0).length.toLocaleString() + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E17\u0E35\u0E48\u0E21\u0E35\u0E02\u0E2D\u0E07 \xB7 ' + sts.length + ' Org.</span>' + (asOfTxt ? '<span class="tl3">' + asOfTxt + '</span>' : '') + '</button>' +
       '<button class="tile alert" data-dr="atmin"><span class="tl1">' + IC.warn + ' \u0E16\u0E36\u0E07 Min \u0E41\u0E25\u0E49\u0E27</span><b class="red">' + atMin.length.toLocaleString() + '</b><span class="tl2">\u0E15\u0E49\u0E2D\u0E07\u0E40\u0E15\u0E34\u0E21 ~\u0E3F ' + bahtM(refill) + '</span></button>' +
@@ -5522,6 +5623,14 @@ function viewExec(m) {
   $('#orgSel').onchange = e => { S.p3.org = e.target.value; render(); };
   m.querySelectorAll('[data-bu]').forEach(b => b.onclick = () => { S.p3.org = 'bu:' + b.dataset.bu; render(); });
   $('#expMin').onclick = () => exportRows('\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E16\u0E36\u0E07 Min', sets.atmin[2]);
+}
+
+/* when the shared data last changed: files are imported in rounds (no live interface), so show the latest import / approval time */
+function dataAtLine() {
+  const A = S.dataAt || {}, L = [['\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D', A.stock], ['Min/Max', A.minmax], ['Transaction', A.txn]].filter(x => x[1]);
+  if (!L.length) return '';
+  const t = L.map(x => x[1]).sort().pop(), f = v => { try { return new Date(v).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return v; } };
+  return '<br><span class="dataat" title="' + esc(L.map(x => x[0] + ': ' + f(x[1])).join(' \xB7 ')) + '">\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E2D\u0E31\u0E1B\u0E40\u0E14\u0E15\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 \xB7 ' + esc(f(t)) + '</span>';
 }
 
 // ----- weekly e-mail alert settings (Admin) -----
@@ -5877,7 +5986,7 @@ async function txnRecompute(st, files) {
 function connectTxn(db) {
   db.doc('config/txn').onSnapshot(async snap => {
     const x = snap.exists ? snap.data() : null; const orgs = (x && x.orgs) || {};
-    const at = (x && x.at) || ''; if (at === S.txDocAt) return; S.txDocAt = at;
+    const at = (x && x.at) || ''; (S.dataAt = S.dataAt || {}).txn = at || null; if (at === S.txDocAt) return; S.txDocAt = at;
     let changed = false;
     for (const st of Object.keys(S.txOrgs)) if (S.txMeta[st] && !orgs[st]) { delete S.txOrgs[st]; changed = true; }
     for (const [st, meta] of Object.entries(orgs)) {
@@ -6098,7 +6207,7 @@ function viewAging(m) {
       oldTop.map(r => '<tr data-code="' + esc(r.code) + '"><td><span class="code">' + esc(r.code) + '</span><div>' + esc(r.desc) + '</div></td><td class="mono">' + esc(r.st) + '</td><td class="num">' + r.q.toLocaleString() + ' <span class="muted">' + esc(r.uom) + '</span></td><td class="num">' + baht(r.val) + '</td><td><span class="sbar mini">' + AGE_B.map(([k, , c]) => r.parts[k] > 0 ? '<i style="flex:' + r.parts[k] + ';background:' + c + '" title="' + esc(AGE_B.find(b => b[0] === k)[1] + ' ' + r.parts[k]) + '"></i>' : '').join('') + '</span></td><td class="mono">' + (r.lastOut ? esc(r.lastOut) : '<span class="bdg dup">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E1A\u0E34\u0E01</span>') + '</td></tr>').join('') +
     '</tbody></table></div></div></div>';
   $('#agOrg').onchange = e => { S.tx.org = e.target.value; render(); };
-  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openItem(el.dataset.code));
+  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openMove(el.dataset.code));
   m.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => openDrill(b.dataset.ag === 'dead' ? 'Dead stock \xB7 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E1A\u0E34\u0E01\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25' : 'Slow stock \xB7 \u0E44\u0E21\u0E48\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E40\u0E01\u0E34\u0E19 6 \u0E40\u0E14\u0E37\u0E2D\u0E19', S.tx.org ? 'Org. ' + S.tx.org : '\u0E17\u0E38\u0E01 Org.', enrichRows(b.dataset.ag === 'dead' ? dead : slow), { value: true }));
   $('#agExp').onclick = async () => {
     try {
@@ -6227,7 +6336,7 @@ function viewTurnover(m) {
   m.querySelectorAll('[data-tocls]').forEach(b => b.onclick = () => { S.to.cls = b.dataset.tocls; S.to.page = 1; render(); });
   m.querySelectorAll('[data-hb^="org:"]').forEach(b => b.onclick = () => { S.tx.org = b.dataset.hb.slice(4); S.to.page = 1; render(); });
   $('#toMore') && ($('#toMore').onclick = () => { S.to.page++; render(); });
-  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openItem(el.dataset.code));
+  m.querySelectorAll('tr[data-code]').forEach(el => el.onclick = () => openMove(el.dataset.code));
   $('#toExp').onclick = async () => {
     try {
       const X = await loadXLSX(); const cl = Object.fromEntries(TO_CLS.map(([k, l]) => [k, l]));
@@ -6264,6 +6373,81 @@ function turnoverOrgChart(sel) {
     '<div class="tobars"><div class="tor toh"><span></span><span class="tot zl"><em style="left:0;width:' + a + '%;color:#B26A00">\u0E0A\u0E49\u0E32 &lt; 1</em><em style="left:' + a + '%;width:' + (b - a).toFixed(2) + '%;color:#2F4FA8">\u0E1B\u0E01\u0E15\u0E34 1\u20134</em><em style="left:' + b + '%;right:0;color:#21714A">\u0E40\u0E23\u0E47\u0E27 \u2265 4</em></span><span></span></div>' +
     O.map(o => '<button class="tor" data-toorg="' + esc(o.st) + '" title="' + esc(orgLbl(o.st) + ' (' + o.st + ') \xB7 ' + o.t.toFixed(2) + ' \u0E04\u0E23\u0E31\u0E49\u0E07/\u0E1B\u0E35 \xB7 ' + dayFmt(o.days) + ' \xB7 ' + lbl[o.k]) + '"><span class="tol">' + esc(orgLbl(o.st)) + '</span><span class="tot" style="' + track + '"><i style="width:' + Math.max(o.t > 0 ? 1.2 : 0.8, p(o.t)).toFixed(2) + '%;background:' + col[o.k] + '"></i></span><span class="tov" style="color:' + col[o.k] + '">' + (o.t > 0 ? o.t.toFixed(1) : '0') + '</span></button>').join('') + '</div>' +
     '<div class="lgd" style="margin-top:8px">' + TO_CLS.map(([k, l, h, c]) => '<span><i style="background:' + c + '"></i>' + l + ' <small class="muted">' + cnt(k) + ' Org.</small></span>').join('') + '</div></div>';
+}
+
+// ===== Item movement panel: opened from Turnover / Aging / Min-Max Risk =====
+// one code across the stations this person may see: stock, Min/Max, usage, turnover, monthly in/out,
+// suggestions (transfer instead of buying, lower Max, review dead stock) and the latest movements.
+function openMove(code) {
+  const it = S.byCode.get(code) || {}; const P = p3Rows(); const rows = P.rows.filter(r => r.code === code);
+  const TD = (S.txOrgs && Object.keys(S.txOrgs).length) ? turnoverData(12) : { rows: [], sts: [] };
+  const tor = new Map(TD.rows.filter(r => r.code === code).map(r => [r.st, r]));
+  const T = (S.txOrgs && Object.keys(S.txOrgs).length) ? txAll() : { rows: [], months: [] };
+  const tx = T.rows.filter(r => r.code === code).sort((a, b) => b.d.localeCompare(a.d));
+  const hasTx = Object.keys(S.txOrgs || {}).length > 0;
+  const sts = [...new Set(rows.map(r => r.st).concat([...tor.keys()]))].sort((a, b) => allStations().findIndex(s => s.code === a) - allStations().findIndex(s => s.code === b));
+  const byS = st => rows.filter(r => r.st === st);
+  const qOf = st => byS(st).reduce((s, r) => s + (r.q || 0), 0), vOf = st => byS(st).reduce((s, r) => s + (r.val || 0), 0);
+  const mmOf = st => { const r = byS(st).find(x => x.mm); return r ? r.mm : null; };
+  const unit = (() => { const q = rows.reduce((s, r) => s + (r.q > 0 ? r.q : 0), 0), v = rows.reduce((s, r) => s + (r.q > 0 ? r.val || 0 : 0), 0); return q > 0 ? v / q : (rows[0] && rows[0].unit) || 0; })();
+  // usage in units over 12 months per station (issues to expense, returns reduce it)
+  const lastYm = T.months.length ? T.months[T.months.length - 1] : new Date().toISOString().slice(0, 7);
+  const months = []; { let [y, m] = lastYm.split('-').map(Number); for (let i = 0; i < 12; i++) { months.unshift(y + '-' + String(m).padStart(2, '0')); m--; if (!m) { m = 12; y--; } } }
+  const inPer = r => r.ym >= months[0] && r.ym <= months[11];
+  const useQ = st => Math.max(0, -tx.filter(r => r.st === st && r.cat === 'exp' && inPer(r)).reduce((s, r) => s + (+r.q || 0), 0));
+  const totQ = sts.reduce((s, st) => s + qOf(st), 0), totV = sts.reduce((s, st) => s + vOf(st), 0);
+  const totUseQ = sts.reduce((s, st) => s + useQ(st), 0), sum = toSum([...tor.values()], 12);
+  const totUseV = [...tor.values()].reduce((s, r) => s + r.use, 0);
+  const cls = !hasTx ? '' : totUseQ > 0 || sum.use > 0 ? toCls(sum.t) : 'none'; const C = TO_CLS.find(c => c[0] === cls);
+  const lastIss = sts.map(st => [lastIssue(code, st) || '', st]).filter(x => x[0]).sort().pop();
+  const lastRec = tx.find(r => (r.cat === 'recv' || r.cat === 'xfer') && r.q > 0);
+  const n0 = v => v == null || isNaN(v) ? '\u2014' : Math.round(v).toLocaleString(), q0 = v => (Math.round(v * 100) / 100).toLocaleString();
+  // ---- suggestions ----
+  const tips = [];
+  if (sts.length > 1) {
+    const need = sts.map(st => { const q = qOf(st), mm = mmOf(st), u = useQ(st); const want = mm && mm.min > 0 ? (q < mm.min ? Math.max(mm.max || mm.min, mm.min) - q : 0) : (u > 0 && q < u / 6 ? Math.ceil(u / 6) - q : 0); return [st, want]; }).filter(x => x[1] > 0);
+    const spare = sts.map(st => { const q = qOf(st), mm = mmOf(st), u = useQ(st); const keep = mm && mm.max > 0 ? mm.max : (u > 0 ? Math.ceil(u / 2) : 0); return [st, hasTx && !u && !(mm && mm.max) ? q : Math.max(0, q - keep)]; }).filter(x => x[1] > 0);
+    for (const [to, w0] of need) { let w = w0; for (const from of spare.filter(s => s[0] !== to && s[1] > 0).sort((a, b) => b[1] - a[1])) { if (w <= 0 || tips.length >= 3) break; const n = Math.min(w, from[1]); if (n <= 0) continue; from[1] -= n; w -= n;
+      tips.push('<b>\u0E42\u0E2D\u0E19 ' + esc(from[0]) + ' \u2192 ' + esc(to) + ' ' + q0(n) + ' ' + esc(it.uom || '') + '</b> \u0E41\u0E17\u0E19\u0E01\u0E32\u0E23\u0E2A\u0E31\u0E48\u0E07\u0E0B\u0E37\u0E49\u0E2D\u0E43\u0E2B\u0E21\u0E48 (' + esc(to) + ' ' + (mmOf(to) && mmOf(to).min ? '\u0E15\u0E48\u0E33\u0E01\u0E27\u0E48\u0E32 Min' : '\u0E43\u0E01\u0E25\u0E49\u0E2B\u0E21\u0E14') + ' \xB7 ' + esc(from[0]) + ' \u0E21\u0E35\u0E40\u0E01\u0E34\u0E19\u0E04\u0E27\u0E32\u0E21\u0E15\u0E49\u0E2D\u0E07\u0E01\u0E32\u0E23)' + (unit ? ' \xB7 \u0E21\u0E39\u0E25\u0E04\u0E48\u0E32 ~\u0E3F' + n0(n * unit) : '')); } }
+  }
+  for (const st of sts) { const q = qOf(st), mm = mmOf(st), u = useQ(st);
+    if (mm && mm.max > 0 && q > mm.max * 2) tips.push(esc(st) + ': \u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D ' + q0(q) + ' \u0E40\u0E01\u0E34\u0E19 Max (' + q0(mm.max) + ') \u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32 2 \u0E40\u0E17\u0E48\u0E32 \u2192 \u0E1E\u0E34\u0E08\u0E32\u0E23\u0E13\u0E32 <b>\u0E25\u0E14 Max / \u0E2B\u0E22\u0E38\u0E14\u0E2A\u0E31\u0E48\u0E07\u0E0B\u0E37\u0E49\u0E2D</b>');
+    if (hasTx && q > 0 && !u) tips.push(esc(st) + ': \u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E1A\u0E34\u0E01\u0E43\u0E19 12 \u0E40\u0E14\u0E37\u0E2D\u0E19 (\u0E04\u0E49\u0E32\u0E07 \u0E3F' + n0(vOf(st)) + ') \u2192 <b>\u0E17\u0E1A\u0E17\u0E27\u0E19\u0E04\u0E27\u0E32\u0E21\u0E08\u0E33\u0E40\u0E1B\u0E47\u0E19 / \u0E42\u0E2D\u0E19\u0E43\u0E2B\u0E49\u0E2A\u0E16\u0E32\u0E19\u0E35\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49 / \u0E15\u0E31\u0E14\u0E08\u0E33\u0E2B\u0E19\u0E48\u0E32\u0E22</b>'); }
+  if (hasTx && sum.days != null && sum.days > 730) tips.push('\u0E23\u0E27\u0E21\u0E17\u0E38\u0E01\u0E2A\u0E16\u0E32\u0E19\u0E35\u0E1E\u0E2D\u0E43\u0E0A\u0E49\u0E2D\u0E35\u0E01\u0E1B\u0E23\u0E30\u0E21\u0E32\u0E13 ' + dayFmt(sum.days) + ' \u2192 <b>\u0E0A\u0E30\u0E25\u0E2D\u0E01\u0E32\u0E23\u0E2A\u0E31\u0E48\u0E07\u0E0B\u0E37\u0E49\u0E2D</b>');
+  // ---- monthly chart (units) ----
+  const rc = months.map(ym => tx.filter(r => r.ym === ym && (r.cat === 'recv' || (r.cat === 'xfer' && r.q > 0))).reduce((s, r) => s + Math.max(0, +r.q || 0), 0));
+  const ex = months.map(ym => Math.max(0, -tx.filter(r => r.ym === ym && r.cat === 'exp').reduce((s, r) => s + (+r.q || 0), 0)));
+  const top = Math.max(1, ...rc, ...ex), cap0 = Math.max(4, Math.ceil(Math.min(top, Math.max(...ex, 1) * 3)));
+  const H = 110, y0 = 124, yv = v => y0 - Math.min(v, cap0) / cap0 * H;
+  const MTH = ['\u0E21.\u0E04.', '\u0E01.\u0E1E.', '\u0E21\u0E35.\u0E04.', '\u0E40\u0E21.\u0E22.', '\u0E1E.\u0E04.', '\u0E21\u0E34.\u0E22.', '\u0E01.\u0E04.', '\u0E2A.\u0E04.', '\u0E01.\u0E22.', '\u0E15.\u0E04.', '\u0E1E.\u0E22.', '\u0E18.\u0E04.'];
+  const chart = '<svg viewBox="0 0 560 150" class="mvchart" role="img" aria-label="\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32\u0E41\u0E25\u0E30\u0E40\u0E1A\u0E34\u0E01\u0E08\u0E48\u0E32\u0E22\u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19"><g class="mvg"><line x1="34" y1="' + y0 + '" x2="556" y2="' + y0 + '"/><line x1="34" y1="' + yv(cap0 / 2) + '" x2="556" y2="' + yv(cap0 / 2) + '" class="d"/><line x1="34" y1="' + yv(cap0) + '" x2="556" y2="' + yv(cap0) + '" class="d"/></g>' +
+    '<g class="mvy"><text x="28" y="' + (y0 + 3) + '">0</text><text x="28" y="' + (yv(cap0 / 2) + 3) + '">' + q0(cap0 / 2) + '</text><text x="28" y="' + (yv(cap0) + 3) + '">' + q0(cap0) + '</text></g>' +
+    months.map((ym, i) => { const X = 42 + i * 43; return '<rect x="' + X + '" y="' + yv(rc[i]) + '" width="13" height="' + (y0 - yv(rc[i])) + '" rx="2" fill="#2E8A5C"><title>' + ym + ' \u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32 ' + q0(rc[i]) + '</title></rect><rect x="' + (X + 15) + '" y="' + yv(ex[i]) + '" width="13" height="' + (y0 - yv(ex[i])) + '" rx="2" fill="#C2453A"><title>' + ym + ' \u0E40\u0E1A\u0E34\u0E01\u0E08\u0E48\u0E32\u0E22 ' + q0(ex[i]) + '</title></rect>' + (rc[i] > cap0 ? '<text x="' + (X + 6) + '" y="' + (yv(cap0) - 3) + '" class="mvo">' + q0(rc[i]) + '</text>' : '') + (ex[i] > cap0 ? '<text x="' + (X + 21) + '" y="' + (yv(cap0) - 3) + '" class="mvo r">' + q0(ex[i]) + '</text>' : '') + '<text x="' + (X + 14) + '" y="142" class="mvx">' + MTH[+ym.slice(5) - 1] + '</text>'; }).join('') + '</svg>';
+  const TYP = { recv: ['\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32', 'g'], rtv: ['\u0E04\u0E37\u0E19\u0E1C\u0E39\u0E49\u0E02\u0E32\u0E22', ''], exp: ['\u0E40\u0E1A\u0E34\u0E01\u0E08\u0E48\u0E32\u0E22', 'r'], xfer: ['\u0E42\u0E2D\u0E19', ''], adj: ['\u0E1B\u0E23\u0E31\u0E1A\u0E1B\u0E23\u0E38\u0E07\u0E22\u0E2D\u0E14', ''], other: ['\u0E2D\u0E37\u0E48\u0E19\u0E46', ''] };
+  const fd = d => { try { return new Date(d + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); } catch (e) { return d; } };
+  const html = '<div class="scrim" id="scrim"></div><aside class="drawer wide mv" role="dialog" aria-modal="true" aria-label="\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E02\u0E2D\u0E07 ' + esc(code) + '"><div class="dhead"><div style="flex:1;min-width:0"><div class="code" style="font-size:18px">' + esc(code) + '</div><div class="muted" style="font-size:13px">' + esc(it.desc || (rows[0] && rows[0].desc) || '') + (it.uom ? ' \xB7 \u0E2B\u0E19\u0E48\u0E27\u0E22: ' + esc(it.uom) : '') + '</div></div><button class="x" id="closeBtn" aria-label="\u0E1B\u0E34\u0E14">\xD7</button></div><div class="dbody">' +
+    '<div class="mvmeta">' + (C ? '<span class="mvtag" style="--c:' + C[3] + '">\u25CF ' + C[1] + '</span>' : '') + (lastIss ? '<span>\u0E40\u0E1A\u0E34\u0E01\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 <b>' + esc(fmtDate(lastIss[0])) + '</b> (' + esc(lastIss[1]) + ')</span>' : hasTx ? '<span>\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E1A\u0E34\u0E01\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25</span>' : '') + (lastRec ? '<span>\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 <b>' + esc(fmtDate(lastRec.d)) + '</b> (' + esc(lastRec.st) + ')</span>' : '') + '</div>' +
+    '<div class="mvk"><div><span>\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D</span><b>\u0E3F' + n0(totV) + '</b><small>' + q0(totQ) + ' ' + esc(it.uom || '') + '</small></div><div><span>\u0E40\u0E1A\u0E34\u0E01\u0E43\u0E0A\u0E49 12 \u0E40\u0E14\u0E37\u0E2D\u0E19</span><b>' + (hasTx ? '\u0E3F' + n0(totUseV) : '\u2014') + '</b><small>' + (hasTx ? q0(totUseQ) + ' ' + esc(it.uom || '') : '\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C Transaction') + '</small></div>' +
+    '<div><span>Turnover</span><b class="' + (cls === 'slow' || cls === 'none' ? 'r' : cls === 'fast' ? 'g' : '') + '">' + (hasTx && tor.size ? (sum.use > 0 ? toFmt(sum.t) : '0') : '\u2014') + '</b><small>\u0E04\u0E23\u0E31\u0E49\u0E07/\u0E1B\u0E35</small></div><div><span>\u0E1E\u0E2D\u0E43\u0E0A\u0E49\u0E2D\u0E35\u0E01</span><b class="' + (sum.days > 365 || (hasTx && !sum.use) ? 'r' : '') + '">' + (hasTx && tor.size ? (sum.days == null ? '\u221E' : n0(sum.days)) : '\u2014') + '</b><small>' + (sum.days ? '\u0E27\u0E31\u0E19 (~' + (sum.days / 365).toFixed(1) + ' \u0E1B\u0E35)' : hasTx ? '\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E1A\u0E34\u0E01' : '') + '</small></div></div>' +
+    (hasTx ? '<div class="card"><h4 class="mvh">\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32 \u2013 \u0E40\u0E1A\u0E34\u0E01\u0E08\u0E48\u0E32\u0E22 \u0E23\u0E32\u0E22\u0E40\u0E14\u0E37\u0E2D\u0E19 (12 \u0E40\u0E14\u0E37\u0E2D\u0E19)</h4>' + chart + '<div class="lgd"><span><i style="background:#2E8A5C"></i>\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32</span><span><i style="background:#C2453A"></i>\u0E40\u0E1A\u0E34\u0E01\u0E08\u0E48\u0E32\u0E22 (' + esc(it.uom || '\u0E2B\u0E19\u0E48\u0E27\u0E22') + ')</span></div></div>' : '') +
+    '<div class="card"><h4 class="mvh">\u0E23\u0E32\u0E22\u0E2A\u0E16\u0E32\u0E19\u0E35</h4>' + (sts.length ? '<div class="scrollx"><table class="tbl mini"><thead><tr><th>Org.</th><th class="num">\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D</th><th class="num">Min / Max</th>' + (hasTx ? '<th class="num">\u0E40\u0E1A\u0E34\u0E01 12 \u0E14.</th><th class="num">Turnover</th><th class="num">\u0E1E\u0E2D\u0E43\u0E0A\u0E49 (\u0E27\u0E31\u0E19)</th><th>\u0E40\u0E1A\u0E34\u0E01\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14</th>' : '') + '</tr></thead><tbody>' +
+      sts.map(st => { const q = qOf(st), mm = mmOf(st), u = useQ(st), t = tor.get(st); const low = mm && mm.min > 0 && q < mm.min, over = mm && mm.max > 0 && q > mm.max;
+        return '<tr><td><b>' + esc(st) + '</b>' + (orgShort(st) && orgShort(st) !== st ? ' <span class="muted">' + esc(orgShort(st)) + '</span>' : '') + '</td><td class="num' + (low ? ' rd' : over ? ' bl' : '') + '">' + q0(q) + '</td><td class="num">' + (mm ? q0(mm.min) + ' / ' + q0(mm.max) : '<span class="muted">\u2014</span>') + '</td>' +
+          (hasTx ? '<td class="num' + (u ? '' : ' muted') + '">' + q0(u) + '</td><td class="num' + (t ? (t.cls === 'fast' ? ' gr' : t.cls === 'slow' || t.cls === 'none' ? ' rd' : '') : '') + '">' + (t ? (t.use > 0 ? toFmt(t.t) : '0') : '\u2014') + '</td><td class="num">' + (t ? (t.days == null ? '\u221E' : n0(t.days)) : '\u2014') + '</td><td>' + esc(lastIssue(code, st) ? fd(lastIssue(code, st)) : '\u2014') + '</td>' : '') + '</tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D\u0E43\u0E19 Org. \u0E17\u0E35\u0E48\u0E04\u0E38\u0E13\u0E40\u0E2B\u0E47\u0E19</div>') + '</div>' +
+    (tips.length ? '<div class="mvtip"><b>\u26A1 \u0E04\u0E33\u0E41\u0E19\u0E30\u0E19\u0E33</b><ul>' + tips.slice(0, 5).map(t => '<li>' + t + '</li>').join('') + '</ul></div>' : '') +
+    (hasTx ? '<div class="card"><h4 class="mvh">\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14</h4>' + (tx.length ? '<div class="scrollx"><table class="tbl mini"><thead><tr><th>\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48</th><th>\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17</th><th>Org.</th><th class="num">\u0E08\u0E33\u0E19\u0E27\u0E19</th><th class="num">\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32</th></tr></thead><tbody>' + tx.slice(0, 10).map(r => { const ty = TYP[r.cat] || [r.type, '']; return '<tr><td>' + esc(fd(r.d)) + '</td><td class="' + (ty[1] === 'g' ? 'gr' : ty[1] === 'r' ? 'rd' : '') + '" title="' + esc(r.type) + '">' + esc(r.cat === 'xfer' ? (r.q > 0 ? '\u0E42\u0E2D\u0E19\u0E40\u0E02\u0E49\u0E32' : '\u0E42\u0E2D\u0E19\u0E2D\u0E2D\u0E01') : ty[0]) + '</td><td>' + esc(r.st) + '</td><td class="num">' + (r.q > 0 ? '+' : '') + q0(r.q) + '</td><td class="num">' + n0(Math.abs(r.v)) + '</td></tr>'; }).join('') + '</tbody></table></div>' + (tx.length > 10 ? '<div class="muted" style="font-size:12px;margin-top:4px">\u0E41\u0E2A\u0E14\u0E07 10 \u0E08\u0E32\u0E01 ' + tx.length.toLocaleString() + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \xB7 \u0E14\u0E39\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C Excel</div>' : '') : '<div class="muted">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25</div>') + '</div>' : '') +
+    '<div class="filters">' + (hasTx ? '<button class="btn pri" id="mvXls">\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01 Excel (\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E23\u0E2B\u0E31\u0E2A\u0E19\u0E35\u0E49)</button>' : '') + '<button class="btn" id="mvItem">\u0E14\u0E39\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32</button>' + (canView('p2-compare') ? '<button class="btn" id="mvCmp">\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E19 Stock Comparison</button>' : '') + '</div>' +
+    '</div></aside>';
+  $('#drawerHost').innerHTML = html;
+  const close = () => { $('#drawerHost').innerHTML = ''; }; $('#scrim').onclick = close; $('#closeBtn').onclick = close;
+  const xi = $('#mvItem'); if (xi) xi.onclick = () => { close(); openItem(code); };
+  const xc = $('#mvCmp'); if (xc) xc.onclick = () => { close(); S.cmp.q = code; S.cmp.page = 1; go('p2-compare'); };
+  const xx = $('#mvXls'); if (xx) xx.onclick = async () => { try { const X = await loadXLSX();
+    const ws = X.utils.aoa_to_sheet([['\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48', '\u0E23\u0E2B\u0E31\u0E2A', 'Org.', '\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17 Transaction', '\u0E01\u0E25\u0E38\u0E48\u0E21', '\u0E08\u0E33\u0E19\u0E27\u0E19', '\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32 (\u0E1A\u0E32\u0E17)', 'Subinventory', '\u0E2D\u0E49\u0E32\u0E07\u0E2D\u0E34\u0E07']].concat(tx.map(r => [r.d, r.code, r.st, r.type, (TXN_CAT[r.cat] || r.cat), r.q, Math.round(r.v * 100) / 100, r.sub || '', r.src || r.id || ''])));
+    ws['!cols'] = [12, 16, 8, 30, 20, 10, 14, 14, 20].map(w => ({ wch: w }));
+    const ws2 = X.utils.aoa_to_sheet([['Org.', '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D', '\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32 (\u0E1A\u0E32\u0E17)', 'Min', 'Max', '\u0E40\u0E1A\u0E34\u0E01 12 \u0E40\u0E14\u0E37\u0E2D\u0E19', 'Turnover', '\u0E1E\u0E2D\u0E43\u0E0A\u0E49 (\u0E27\u0E31\u0E19)', '\u0E40\u0E1A\u0E34\u0E01\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14']].concat(sts.map(st => { const mm = mmOf(st), t = tor.get(st); return [st, qOf(st), Math.round(vOf(st)), mm ? mm.min : '', mm ? mm.max : '', useQ(st), t ? Math.round(t.t * 100) / 100 : '', t && t.days != null ? Math.round(t.days) : '', lastIssue(code, st) || '']; })));
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws2, '\u0E23\u0E32\u0E22\u0E2A\u0E16\u0E32\u0E19\u0E35'); X.utils.book_append_sheet(wb, ws, '\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27');
+    await saveFile('AOTGA_' + code.replace(/[^A-Za-z0-9_-]/g, '_') + '_movement_' + new Date().toISOString().slice(0, 10) + '.xlsx', X.write(wb, { bookType: 'xlsx', type: 'array' })); } catch (e) { if (e && e.code !== 'declined') toast('\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); } };
 }
 
 // ---------- system status (web server only): version, folder, backups, errors, logs ----------
@@ -6312,9 +6496,9 @@ const roleName = r => (ROLE_INFO[r] || [r])[0];
 async function loadUsers() { try { const r = await fetch('/api/users', { headers: { 'X-AOTGA': '1' } }); S.users = r.ok ? await r.json() : []; } catch (e) { S.users = []; } if (['p9-users', 'p9-perm'].includes(S.view)) render(); }
 async function userApi(method, url, data) { const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-AOTGA': '1' }, body: data ? JSON.stringify(data) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || '\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08'); return j; }
 const orgTxt = o => !o || o.includes('*') ? '\u0E17\u0E38\u0E01 Org.' : o.join(', ');
-function orgPicker(cur) {
+function orgPicker(cur, allLabel) {
   const all = !cur || cur.includes('*'); const sts = allStations();
-  return '<div class="orgpick"><label class="chk"><input type="checkbox" data-oall' + (all ? ' checked' : '') + '> \u0E17\u0E38\u0E01 Org.</label>' +
+  return '<div class="orgpick"><label class="chk"><input type="checkbox" data-oall' + (all ? ' checked' : '') + '> ' + (allLabel || '\u0E17\u0E38\u0E01 Org.') + '</label>' +
     BUS.concat([['', '\u0E2D\u0E37\u0E48\u0E19\u0E46']]).map(([b, bn]) => { const l = sts.filter(s => (s.bu || '') === b); return l.length ? '<div class="opg"><button type="button" class="mgh" data-obu2="' + esc(b) + '">' + esc(bn) + '</button>' + l.map(s => '<label class="chk"><input type="checkbox" data-o="' + esc(s.code) + '"' + (!all && cur.includes(s.code) ? ' checked' : '') + (all ? ' disabled' : '') + '> ' + esc(s.code) + (s.name ? ' ' + esc(s.name) : '') + '</label>').join('') + '</div>' : ''; }).join('') + '</div>';
 }
 function bindOrgPicker(box) {
@@ -6341,24 +6525,27 @@ function viewUsers(m) {
       '<label class="lbl">\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C' + roleSel('uRole', ed ? ed.role : 'viewer') + '</label></form>' +
       '<p class="muted" id="uRoleInfo" style="font-size:12.5px;margin:6px 0"></p>' +
       '<div class="lbl">Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E14\u0E49 <span class="muted">(Admin \u0E41\u0E25\u0E30 Auditor \u0E40\u0E2B\u0E47\u0E19\u0E17\u0E38\u0E01 Org. \u0E40\u0E2A\u0E21\u0E2D)</span></div><div id="uOrgs">' + orgPicker(ed ? ed.orgs : ['*']) + '</div>' +
+      '<div class="lbl" style="margin-top:8px">Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19 Min/Max <span class="muted">(\u0E04\u0E48\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19 = \u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 \xB7 \u0E40\u0E0A\u0E48\u0E19 \u0E40\u0E17\u0E35\u0E22\u0E1A\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D 3 \u0E17\u0E48\u0E32 \u0E41\u0E15\u0E48 Min/Max \u0E40\u0E2B\u0E47\u0E19\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E2A\u0E16\u0E32\u0E19\u0E35\u0E15\u0E31\u0E27\u0E40\u0E2D\u0E07)</span></div><div id="uMmOrgs">' + orgPicker(ed ? ed.mmOrgs || ['*'] : ['*'], '\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25') + '</div>' +
       '<div class="lbl" style="margin-top:8px">\u0E40\u0E21\u0E19\u0E39\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19 <span class="muted">(\u0E04\u0E48\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19 = \u0E17\u0E38\u0E01\u0E40\u0E21\u0E19\u0E39\u0E15\u0E32\u0E21\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \xB7 \u0E08\u0E33\u0E01\u0E31\u0E14\u0E43\u0E2B\u0E49\u0E19\u0E49\u0E2D\u0E22\u0E25\u0E07\u0E44\u0E14\u0E49 \u0E15\u0E49\u0E2D\u0E07\u0E43\u0E2A\u0E48\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25)</span></div><div id="uMenus"></div>' +
       '<div class="lbl" style="margin-top:8px">\u0E23\u0E2B\u0E31\u0E2A\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E43\u0E19 Item Search <span class="muted">(\u0E04\u0E48\u0E32\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19 = \u0E17\u0E38\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21\u0E23\u0E2B\u0E31\u0E2A \xB7 \u0E40\u0E0A\u0E48\u0E19 \u0E1D\u0E48\u0E32\u0E22 TSS \u0E40\u0E2B\u0E47\u0E19\u0E40\u0E09\u0E1E\u0E32\u0E30 TSS, \u0E1D\u0E48\u0E32\u0E22\u0E0B\u0E48\u0E2D\u0E21\u0E1A\u0E33\u0E23\u0E38\u0E07\u0E40\u0E2B\u0E47\u0E19 SPCMA / SPPMA / HR)</span></div><div id="uCodes">' + codePicker(ed ? ed.codes : ['*'], ed ? ed.activeOnly : false) + '</div>' +
       '<div class="filters" style="margin-top:10px">' + (ed ? '<label class="chk"><input type="checkbox" id="uReset"> \u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19</label>' : '') + '<label class="chk"><input type="checkbox" id="uSend" checked> \u0E2A\u0E48\u0E07\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19\u0E40\u0E23\u0E34\u0E48\u0E21\u0E15\u0E49\u0E19\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25</label><button class="btn pri" id="uSave">' + (ed ? '\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E01\u0E32\u0E23\u0E41\u0E01\u0E49\u0E44\u0E02' : '\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49') + '</button>' + (ed ? '<button class="btn" id="uCancel">\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01</button>' : '') + '</div></div>' +
     adminPendingCard() +
     importCard() +
     '<div class="card"><div class="ghead" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="flex:1;margin:0">\u0E23\u0E32\u0E22\u0E0A\u0E37\u0E48\u0E2D ' + S.users.length + ' \u0E04\u0E19</h3><input id="uQ" class="cq" type="search" placeholder="\u0E04\u0E49\u0E19\u0E2B\u0E32\u0E23\u0E2B\u0E31\u0E2A \u0E0A\u0E37\u0E48\u0E2D \u0E2B\u0E23\u0E37\u0E2D\u0E2D\u0E35\u0E40\u0E21\u0E25" value="' + esc(S.uq || '') + '" style="max-width:260px"></div><div class="scrollx"><table class="tbl mini"><thead><tr><th>\u0E23\u0E2B\u0E31\u0E2A\u0E1E\u0E19\u0E31\u0E01\u0E07\u0E32\u0E19</th><th>\u0E0A\u0E37\u0E48\u0E2D / \u0E2D\u0E35\u0E40\u0E21\u0E25</th><th>\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C</th><th>Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19</th><th>\u0E2A\u0E16\u0E32\u0E19\u0E30</th><th>\u0E40\u0E02\u0E49\u0E32\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14</th><th></th></tr></thead><tbody>' +
-      list.map(u => '<tr data-u="' + esc(u.empId) + '"><td class="mono"><b>' + esc(u.empId) + '</b></td><td>' + esc(u.name || '') + '<div class="long">' + esc(u.email || '\u2014 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E2D\u0E35\u0E40\u0E21\u0E25') + '</div></td><td><span class="rolebdg r-' + esc(u.role) + '">' + esc(roleName(u.role)) + '</span>' + menuBadge(u) + codeBadge(u) + '</td><td class="long">' + esc(orgTxt(u.orgs)) + '</td><td>' + (u.active ? (u.mustChange ? '<span class="bdg rev">\u0E23\u0E2D\u0E15\u0E31\u0E49\u0E07\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19</span>' : '<span class="bdg ok">\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19</span>') : '<span class="bdg dup">\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19</span>') + '</td><td class="mono" style="font-size:12px">' + esc(u.lastLogin ? fmtDate(u.lastLogin) : '-') + '</td><td class="uact"><button class="btn sm" data-edit>\u0E41\u0E01\u0E49\u0E44\u0E02</button><button class="btn sm" data-act>' + (u.active ? '\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : '\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19') + '</button><button class="btn sm" data-del>\u0E25\u0E1A</button></td></tr>').join('') +
+      list.map(u => '<tr data-u="' + esc(u.empId) + '"><td class="mono"><b>' + esc(u.empId) + '</b></td><td>' + esc(u.name || '') + '<div class="long">' + esc(u.email || '\u2014 \u0E44\u0E21\u0E48\u0E21\u0E35\u0E2D\u0E35\u0E40\u0E21\u0E25') + '</div></td><td><span class="rolebdg r-' + esc(u.role) + '">' + esc(roleName(u.role)) + '</span>' + menuBadge(u) + codeBadge(u) + '</td><td class="long">' + esc(orgTxt(u.orgs)) + (u.mmOrgs && !u.mmOrgs.includes('*') && !['admin', 'auditor'].includes(u.role) ? '<div class="muted" style="font-size:12px">Min/Max: ' + esc(u.mmOrgs.join(', ')) + '</div>' : '') + '</td><td>' + (u.active ? (u.mustChange ? '<span class="bdg rev">\u0E23\u0E2D\u0E15\u0E31\u0E49\u0E07\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19</span>' : '<span class="bdg ok">\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19</span>') : '<span class="bdg dup">\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19</span>') + '</td><td class="mono" style="font-size:12px">' + esc(u.lastLogin ? fmtDate(u.lastLogin) : '-') + '</td><td class="uact"><button class="btn sm" data-edit>\u0E41\u0E01\u0E49\u0E44\u0E02</button><button class="btn sm" data-act>' + (u.active ? '\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : '\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19') + '</button><button class="btn sm" data-del>\u0E25\u0E1A</button></td></tr>').join('') +
     '</tbody></table></div></div></div>';
   const info = () => { $('#uRoleInfo').textContent = ROLE_INFO[$('#uRole').value][2]; const fixed = ['admin', 'auditor'].includes($('#uRole').value); $('#uOrgs').style.opacity = fixed ? .45 : 1; $('#uOrgs').style.pointerEvents = fixed ? 'none' : ''; };
   let menuSel = ed && ed.menus ? ed.menus.slice() : ['*'], menuNote = ed ? ed.menuNote || '' : '';
   const drawMenus = () => { const box = $('#uMenus'); if (!box) return; const role = $('#uRole').value; box.innerHTML = menuPicker(role, menuSel, menuNote); bindMenuPicker(box, role, (s, n) => { menuSel = s; menuNote = n; }); };
-  $('#uRole').onchange = () => { info(); drawMenus(); }; info(); drawMenus(); bindOrgPicker($('#uOrgs')); bindCodePicker($('#uCodes')); bindImport(m);
+  $('#uRole').onchange = () => { info(); drawMenus(); }; info(); drawMenus(); bindOrgPicker($('#uOrgs')); bindOrgPicker($('#uMmOrgs')); bindCodePicker($('#uCodes')); bindImport(m);
   let t; $('#uQ').oninput = e => { clearTimeout(t); t = setTimeout(() => { S.uq = e.target.value; render(); const el = $('#uQ'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 200); };
   $('#uCancel') && ($('#uCancel').onclick = () => { S.uEdit = null; render(); });
   $('#uSave').onclick = async () => {
-    const data = { name: $('#uName').value.trim(), email: $('#uMail').value.trim(), role: $('#uRole').value, orgs: readOrgs($('#uOrgs')), sendMail: $('#uSend').checked };
+    const data = { name: $('#uName').value.trim(), email: $('#uMail').value.trim(), role: $('#uRole').value, orgs: readOrgs($('#uOrgs')), mmOrgs: readOrgs($('#uMmOrgs')), sendMail: $('#uSend').checked };
     const mr = readMenus($('#uMenus'), data.role); if (mr.error) return toast(mr.error); data.menus = mr.menus; data.menuNote = mr.note;
     const cr = readCodes($('#uCodes')); if (cr.error) return toast(cr.error); data.codes = cr.codes; data.activeOnly = cr.activeOnly;
+    if (!data.mmOrgs.includes('*') && !data.orgs.includes('*') && data.mmOrgs.some(o => !data.orgs.includes(o))) return toast('Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19 Min/Max \u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E14\u0E49');
+    if (!data.mmOrgs.includes('*') && !data.mmOrgs.length) return toast('\u0E40\u0E25\u0E37\u0E2D\u0E01 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19 Min/Max \u0E2D\u0E22\u0E48\u0E32\u0E07\u0E19\u0E49\u0E2D\u0E22 1 Org. \u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E25\u0E37\u0E2D\u0E01 \u201C\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19 Org. \u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u201D');
     if (!data.name) return toast('\u0E01\u0E23\u0E38\u0E13\u0E32\u0E43\u0E2A\u0E48\u0E0A\u0E37\u0E48\u0E2D');
     if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(data.email)) return toast('\u0E01\u0E23\u0E38\u0E13\u0E32\u0E43\u0E2A\u0E48 Email (\u0E43\u0E0A\u0E49\u0E40\u0E02\u0E49\u0E32\u0E2A\u0E39\u0E48\u0E23\u0E30\u0E1A\u0E1A)');
     if (!data.orgs.length) return toast('\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E19\u0E49\u0E2D\u0E22 1 Org. \u0E2B\u0E23\u0E37\u0E2D \u201C\u0E17\u0E38\u0E01 Org.\u201D');
@@ -6643,14 +6830,14 @@ function tabKind(t) {
   if (has(/^item\\b|\u0E23\u0E2B\u0E31\u0E2A/i) && has(/on.?hand|quantity|\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D/i) && has(/organization|^org|\u0E2A\u0E16\u0E32\u0E19\u0E35/i)) return 'value';
   return 'unknown';
 }
-function upRow(f) { return '<div class="uprow s-' + f.state + '" data-up="' + f.id + '"><span class="upic">' + ({ wait: '\u23F3', read: '\u{1F50E}', send: '\u2B06\uFE0F', ok: '\u2705', err: '\u26D4', confirm: '\u{1F4DD}' })[f.state] + '</span><span class="upn"><b>' + esc(f.name) + '</b><small>' + esc(UP_BOX.find(b => b.k === f.box).t) + ' \xB7 ' + (f.size / 1024 / 1024).toFixed(2) + ' MB</small></span><span class="upm">' + esc(f.msg || '') + (f.state === 'send' ? '<span class="upbar"><i style="width:' + (f.pct || 0) + '%"></i></span>' : '') + (f.state === 'confirm' ? ' <button class="btn sm pri" data-goupd>\u0E15\u0E23\u0E27\u0E08\u0E41\u0E25\u0E30\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19</button>' : '') + '</span></div>'; }
+function upRow(f) { return '<div class="uprow s-' + f.state + '" data-up="' + f.id + '"><span class="upic">' + ({ wait: '\u23F3', read: '\u{1F50E}', send: '\u2B06\uFE0F', ok: '\u2705', warn: '\u26A0\uFE0F', err: '\u26D4', confirm: '\u{1F4DD}' })[f.state] + '</span><span class="upn"><b>' + esc(f.name) + '</b><small>' + esc(UP_BOX.find(b => b.k === f.box).t) + ' \xB7 ' + (f.size / 1024 / 1024).toFixed(2) + ' MB</small></span><span class="upm">' + esc(f.msg || '') + (f.state === 'send' ? '<span class="upbar"><i style="width:' + (f.pct || 0) + '%"></i></span>' : '') + (f.state === 'confirm' ? ' <button class="btn sm pri" data-goupd>\u0E15\u0E23\u0E27\u0E08\u0E41\u0E25\u0E30\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19</button>' : '') + '</span></div>'; }
 function paintUp() { const box = $('#upList'); if (!box) return; box.innerHTML = S.up.length ? S.up.slice().reverse().map(upRow).join('') : '<div class="muted" style="font-size:13px">\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C\u0E43\u0E19\u0E23\u0E2D\u0E1A\u0E19\u0E35\u0E49</div>'; box.querySelectorAll('[data-goupd]').forEach(b => b.onclick = () => go('update')); }
 window.__upProgress = (name, pct) => { const f = S.up.find(x => x.name === name && (x.state === 'send' || x.state === 'read')); if (f) { f.state = 'send'; f.pct = pct; f.msg = '\u0E01\u0E33\u0E25\u0E31\u0E07\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 ' + pct + '%'; paintUp(); } };
 async function uploadInto(boxKey, files) {
   const box = UP_BOX.find(b => b.k === boxKey); if (!box.multi && files.length > 1) { toast('\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E19\u0E35\u0E49\u0E23\u0E31\u0E1A\u0E04\u0E23\u0E31\u0E49\u0E07\u0E25\u0E30 1 \u0E44\u0E1F\u0E25\u0E4C'); files = files.slice(0, 1); }
   const items = files.map(f => ({ id: 'u' + Math.random().toString(36).slice(2, 8), file: f, name: f.name, size: f.size, box: boxKey, state: 'wait', msg: '\u0E23\u0E2D\u0E04\u0E34\u0E27' }));
-  S.up.push(...items); paintUp();
-  for (const it of items) {
+  S.up.push(...items); paintUp(); window.__upBusy = (window.__upBusy || 0) + 1;
+  try { for (const it of items) {
     it.state = 'read'; it.msg = '\u0E01\u0E33\u0E25\u0E31\u0E07\u0E15\u0E23\u0E27\u0E08\u0E0A\u0E19\u0E34\u0E14\u0E44\u0E1F\u0E25\u0E4C\u2026'; paintUp();
     let kind = 'unknown'; try { kind = await detectKind(it.file); } catch (e) { it.state = 'err'; it.msg = '\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49: ' + e.message; paintUp(); continue; }
     if (!box.accept.includes(kind)) { const right = UP_BOX.find(b => b.accept.includes(kind)); it.state = 'err'; it.msg = '\u0E44\u0E1F\u0E25\u0E4C\u0E19\u0E35\u0E49\u0E04\u0E37\u0E2D ' + KIND_TH[kind] + (right ? ' \xB7 \u0E43\u0E2B\u0E49\u0E27\u0E32\u0E07\u0E43\u0E19\u0E01\u0E25\u0E48\u0E2D\u0E07 \u201C' + right.t + '\u201D' : ' \xB7 \u0E15\u0E23\u0E27\u0E08\u0E27\u0E48\u0E32\u0E40\u0E1B\u0E47\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E17\u0E35\u0E48 export \u0E08\u0E32\u0E01 ERP/Oracle'); paintUp(); toast('\u26D4 ' + it.name + ': ' + it.msg); continue; }
@@ -6663,9 +6850,10 @@ async function uploadInto(boxKey, files) {
     const lr = S.lastReport || { done: [], bad: [] };
     if (lr.bad.length) { it.state = 'err'; it.msg = lr.bad.join(' \xB7 ').replace(it.name + ': ', ''); }
     else if (S.syncErr) { it.state = 'err'; it.msg = S.syncErr; }
-    else { it.state = 'ok'; it.msg = '\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 \xB7 ' + lr.done.join(' \xB7 ').replace(' \xB7 ' + it.name, ''); }
+    else { const m2 = lr.done.join(' \xB7 ').replace(' \xB7 ' + it.name, ''); it.state = /\u26A0/.test(m2) ? 'warn' : 'ok'; it.msg = (it.state === 'warn' ? '\u0E2A\u0E48\u0E07\u0E41\u0E25\u0E49\u0E27 \u0E41\u0E15\u0E48\u0E04\u0E27\u0E23\u0E15\u0E23\u0E27\u0E08 \xB7 ' : '\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 \xB7 ') + m2; }
     paintUp();
-  }
+  } } finally { window.__upBusy = Math.max(0, (window.__upBusy || 1) - 1); }
+  if (!window.__upBusy && window.__upPending) { window.__upPending = false; toast('\u0E2A\u0E48\u0E07\u0E44\u0E1F\u0E25\u0E4C\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14\u0E40\u0E02\u0E49\u0E32\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E41\u0E25\u0E49\u0E27 \xB7 \u0E17\u0E38\u0E01\u0E04\u0E19\u0E08\u0E30\u0E40\u0E2B\u0E47\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E21\u0E37\u0E48\u0E2D Approver \u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34'); setTimeout(() => { if (cap('requests')) location.hash = 'approvals'; location.reload(); }, 2500); }
 }
 function viewUploadHub(m) {
   m.innerHTML = '<div class="view"><div class="p2head"><h2>Upload Center</h2><p>\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14\u0E44\u0E1F\u0E25\u0E4C\u0E17\u0E38\u0E01\u0E0A\u0E19\u0E34\u0E14\u0E17\u0E35\u0E48\u0E2B\u0E19\u0E49\u0E32\u0E19\u0E35\u0E49 \xB7 \u0E27\u0E32\u0E07\u0E44\u0E1F\u0E25\u0E4C\u0E43\u0E19\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E43\u0E2B\u0E49\u0E15\u0E23\u0E07\u0E0A\u0E19\u0E34\u0E14 \u0E23\u0E30\u0E1A\u0E1A\u0E15\u0E23\u0E27\u0E08\u0E0A\u0E19\u0E34\u0E14\u0E44\u0E1F\u0E25\u0E4C\u0E01\u0E48\u0E2D\u0E19\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01 \u0E16\u0E49\u0E32\u0E27\u0E32\u0E07\u0E1C\u0E34\u0E14\u0E01\u0E25\u0E48\u0E2D\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E08\u0E30\u0E41\u0E08\u0E49\u0E07\u0E17\u0E31\u0E19\u0E17\u0E35 \xB7 \u0E44\u0E1F\u0E25\u0E4C\u0E17\u0E38\u0E01\u0E44\u0E1F\u0E25\u0E4C\u0E16\u0E39\u0E01\u0E40\u0E01\u0E47\u0E1A\u0E43\u0E19\u0E04\u0E25\u0E31\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25</p></div>' +
@@ -6697,28 +6885,52 @@ function viewApprovals(m) {
   if (!tabs.some(t => t[0] === S.apf)) S.apf = tabs[0][0];
   const list = L.filter(r => S.apf === 'all' ? true : cap('approve') ? r.status === 'pending' && r.by !== me : r.by === me);
   const UPK = { value: '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D (Value Report)', minmax: 'Min / Max', txn: 'Transaction', erp: '\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E23\u0E2B\u0E31\u0E2A ERP', category: '\u0E41\u0E01\u0E49\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48 (Category Review)' };
-  const lbl = r => r.type === 'category' ? '\u0E41\u0E01\u0E49\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48 ' + r.code : r.type === 'upload' ? '\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 ' + (UPK[r.kind] || r.kind) + (r.org ? ' \xB7 ' + r.org : '') : r.type === 'policy' ? '\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C / \u0E01\u0E32\u0E23\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 (Admin)' : r.type === 'admin' ? 'Admin: ' + admTitle(r) : '\u0E25\u0E1A\u0E44\u0E1F\u0E25\u0E4C ' + (r.fileName || '');
+  const lbl = r => r.type === 'category' ? '\u0E41\u0E01\u0E49\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48 ' + r.code : r.type === 'upload' ? '\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 ' + (UPK[r.kind] || r.kind) + (r.partOrg ? ' \xB7 Org. ' + r.partOrg : r.org ? ' \xB7 ' + r.org.split(', ').length + ' Org. (' + r.org + ')' : '') : r.type === 'policy' ? '\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C / \u0E01\u0E32\u0E23\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 (Admin)' : r.type === 'admin' ? 'Admin: ' + admTitle(r) : '\u0E25\u0E1A\u0E44\u0E1F\u0E25\u0E4C ' + (r.fileName || '');
   const n0 = v => v == null ? '-' : Number(v).toLocaleString();
+  const upWarn = r => { const w = []; for (const o of (r.summary && r.summary.orgs) || []) { const b = o.before || {};
+      if (o.rows === 0) w.push(o.org + ': \u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23');
+      if (b.rows > 20 && o.rows < b.rows * 0.5) w.push(o.org + ': \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E25\u0E14\u0E25\u0E07\u0E08\u0E32\u0E01 ' + n0(b.rows) + ' \u0E40\u0E2B\u0E25\u0E37\u0E2D ' + n0(o.rows));
+      if (b.date && o.date && o.date < b.date) w.push(o.org + ': \u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 ' + o.date + ' \u0E40\u0E01\u0E48\u0E32\u0E01\u0E27\u0E48\u0E32\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E21\u0E35\u0E2D\u0E22\u0E39\u0E48 (' + b.date + ')');
+      if (r.kind === 'value' && o.rows > 0 && !o.value) w.push(o.org + ': \u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E23\u0E27\u0E21\u0E40\u0E1B\u0E47\u0E19 0');
+      if (b.value > 0 && o.value != null && o.value < b.value * 0.5) w.push(o.org + ': \u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E25\u0E14\u0E25\u0E07\u0E08\u0E32\u0E01 ' + n0(b.value) + ' \u0E40\u0E2B\u0E25\u0E37\u0E2D ' + n0(o.value));
+      if (b.rows && b.rows === o.rows && b.value === o.value && b.file === o.file) w.push(o.org + ': \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E40\u0E14\u0E34\u0E21'); }
+    return w.length ? '<div class="upwarn">\u26A0 \u0E04\u0E27\u0E23\u0E15\u0E23\u0E27\u0E08\u0E01\u0E48\u0E2D\u0E19\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34: ' + w.map(esc).join(' \xB7 ') + '</div>' : ''; };
   const upDiff = r => '<div class="rqd"><span class="muted">\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E08\u0E30\u0E41\u0E2A\u0E14\u0E07\u0E43\u0E2B\u0E49\u0E17\u0E38\u0E01\u0E04\u0E19\u0E40\u0E2B\u0E47\u0E19\u0E40\u0E21\u0E37\u0E48\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34</span>' + ((r.summary && r.summary.orgs || []).length ? '<div class="scrollx"><table class="tbl mini"><thead><tr><th>Org.</th><th>\u0E44\u0E1F\u0E25\u0E4C / \u0E0A\u0E48\u0E27\u0E07\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25</th><th>\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 (\u0E40\u0E14\u0E34\u0E21 \u2192 \u0E43\u0E2B\u0E21\u0E48)</th>' + (r.kind === 'value' ? '<th>\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32 (\u0E40\u0E14\u0E34\u0E21 \u2192 \u0E43\u0E2B\u0E21\u0E48)</th>' : '') + '</tr></thead><tbody>' +
     r.summary.orgs.map(o => '<tr><td><b>' + esc(o.org) + '</b></td><td>' + esc(o.file || '') + ' ' + esc(o.date || (o.from ? o.from + ' \u0E16\u0E36\u0E07 ' + o.to : '')) + '</td><td>' + n0(o.before && o.before.rows) + ' \u2192 <b>' + n0(o.rows) + '</b></td>' + (r.kind === 'value' ? '<td>' + n0(o.before && o.before.value) + ' \u2192 <b>' + n0(o.value) + '</b></td>' : '') + '</tr>').join('') + '</tbody></table></div>' : '<br>' + esc((r.summary && r.summary.file) || '')) + '</div>';
   const CAPL = { view: '\u0E14\u0E39\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25 / \u0E23\u0E32\u0E22\u0E07\u0E32\u0E19', view2: '\u0E14\u0E39\u0E2B\u0E19\u0E49\u0E32\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48', upload: '\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 / \u0E2A\u0E23\u0E49\u0E32\u0E07 / \u0E41\u0E01\u0E49\u0E44\u0E02', requests: '\u0E2A\u0E48\u0E07\u0E41\u0E25\u0E30\u0E14\u0E39\u0E04\u0E33\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34', approve: '\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 / \u0E15\u0E35\u0E01\u0E25\u0E31\u0E1A', archive: '\u0E04\u0E25\u0E31\u0E07\u0E44\u0E1F\u0E25\u0E4C', export: 'Export \u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25', users: '\u0E08\u0E31\u0E14\u0E01\u0E32\u0E23\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49', settings: '\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E23\u0E30\u0E1A\u0E1A', audit: 'Audit Log', userReport: '\u0E23\u0E32\u0E22\u0E07\u0E32\u0E19\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49' };
   const MNL = Object.fromEntries(MENU_DEF.flatMap(([, l]) => l));
   const polDiff = r => '<div class="rqd">' + (r.diff || []).map(d => d.menuRole ? '<div><b>' + esc(roleName(d.menuRole)) + '</b> \u0E40\u0E21\u0E19\u0E39\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19: ' + d.add.map(c => '<span class="bdg ok">+ ' + esc(MNL[c] || c) + '</span>').join(' ') + ' ' + d.remove.map(c => '<span class="bdg dup">\u2212 ' + esc(MNL[c] || c) + '</span>').join(' ') + '</div>' : d.role ? '<div><b>' + esc(roleName(d.role)) + '</b>: ' + d.add.map(c => '<span class="bdg ok">+ ' + esc(CAPL[c] || c) + '</span>').join(' ') + ' ' + d.remove.map(c => '<span class="bdg dup">\u2212 ' + esc(CAPL[c] || c) + '</span>').join(' ') + '</div>' : '<div>' + (d.upload === 'category' ? '' : '\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 ') + '<b>' + esc(UPK[d.upload] || d.upload) + '</b>: ' + (d.to ? '<span class="bdg rev">\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E01\u0E48\u0E2D\u0E19</span>' : '<span class="bdg">\u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34</span>') + '</div>').join('') + (r.note ? '<div class="muted" style="margin-top:4px">\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25: ' + esc(r.note) + '</div>' : '') + '</div>';
   const admDiff = r => '<div class="rqd">' + (r.sub === 'user' ? (r.op === 'import' && r.check ? '<div>\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E43\u0E2B\u0E21\u0E48 ' + r.check.summary.new + ' \u0E04\u0E19 \xB7 \u0E41\u0E01\u0E49\u0E44\u0E02 ' + r.check.summary.update + ' \u0E04\u0E19</div><div class="scrollx" style="max-height:240px"><table class="tbl mini"><thead><tr><th>\u0E23\u0E2B\u0E31\u0E2A</th><th>\u0E0A\u0E37\u0E48\u0E2D / Email</th><th>\u0E1A\u0E17\u0E1A\u0E32\u0E17</th><th>Org.</th><th>\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23</th></tr></thead><tbody>' + r.check.rows.map(x => '<tr><td class="mono">' + esc(x.empId) + '</td><td>' + esc(x.name) + '<div class="long">' + esc(x.email) + '</div></td><td>' + esc(roleName(x.role)) + '</td><td class="long">' + esc(orgTxt(x.orgs)) + '</td><td>' + (x.action === 'new' ? '\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E43\u0E2B\u0E21\u0E48' : esc((x.changes || []).join(', '))) + '</td></tr>').join('') + '</tbody></table></div>'
-      : (r.before ? '<div><span class="muted">\u0E40\u0E14\u0E34\u0E21</span> ' + esc(r.before.name + ' \xB7 ' + r.before.email + ' \xB7 ' + roleName(r.before.role) + ' \xB7 ' + orgTxt(r.before.orgs) + (r.before.menus && !r.before.menus.includes('*') ? ' \xB7 \u0E40\u0E21\u0E19\u0E39: ' + r.before.menus.map(k => MENU_NAME[k] || k).join(', ') : ' \xB7 \u0E17\u0E38\u0E01\u0E40\u0E21\u0E19\u0E39') + (r.before.codes && !r.before.codes.includes('*') ? ' \xB7 \u0E23\u0E2B\u0E31\u0E2A: ' + r.before.codes.map(preLabel).join(', ') : '') + (r.before.activeOnly ? ' \xB7 \u0E40\u0E09\u0E1E\u0E32\u0E30 Active' : '') + (r.before.active ? '' : ' \xB7 \u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19')) + '</div>' : '') +
-        (r.op === 'delete' ? '<div><b>\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49</b></div>' : '<div><span class="muted">' + (r.op === 'create' ? '\u0E40\u0E1E\u0E34\u0E48\u0E21' : '\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19') + '</span> <b>' + esc([r.payload.name, r.payload.email, r.payload.role && roleName(r.payload.role), r.payload.orgs && orgTxt(r.payload.orgs), r.payload.menus && (r.payload.menus.includes('*') ? '\u0E17\u0E38\u0E01\u0E40\u0E21\u0E19\u0E39\u0E15\u0E32\u0E21\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C' : '\u0E40\u0E21\u0E19\u0E39: ' + r.payload.menus.map(k => MENU_NAME[k] || k).join(', ') + (r.payload.menuNote ? ' (\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25: ' + r.payload.menuNote + ')' : '')), r.payload.codes && (r.payload.codes.includes('*') ? '\u0E40\u0E2B\u0E47\u0E19\u0E23\u0E2B\u0E31\u0E2A\u0E17\u0E38\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21' : '\u0E23\u0E2B\u0E31\u0E2A\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19: ' + r.payload.codes.map(preLabel).join(', ')), r.payload.activeOnly === true ? '\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E23\u0E2B\u0E31\u0E2A Active' : r.payload.activeOnly === false && r.op !== 'create' ? '\u0E23\u0E2B\u0E31\u0E2A Active + Inactive' : '', r.payload.active === false ? '\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : r.payload.active === true ? '\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : '', r.payload.resetPassword ? '\u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19 (\u0E2A\u0E48\u0E07\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25)' : ''].filter(Boolean).join(' \xB7 ')) + '</b></div>'))
+      : (r.before ? '<div><span class="muted">\u0E40\u0E14\u0E34\u0E21</span> ' + esc(r.before.name + ' \xB7 ' + r.before.email + ' \xB7 ' + roleName(r.before.role) + ' \xB7 ' + orgTxt(r.before.orgs) + (r.before.mmOrgs && !r.before.mmOrgs.includes('*') ? ' \xB7 Min/Max: ' + r.before.mmOrgs.join(', ') : '') + (r.before.menus && !r.before.menus.includes('*') ? ' \xB7 \u0E40\u0E21\u0E19\u0E39: ' + r.before.menus.map(k => MENU_NAME[k] || k).join(', ') : ' \xB7 \u0E17\u0E38\u0E01\u0E40\u0E21\u0E19\u0E39') + (r.before.codes && !r.before.codes.includes('*') ? ' \xB7 \u0E23\u0E2B\u0E31\u0E2A: ' + r.before.codes.map(preLabel).join(', ') : '') + (r.before.activeOnly ? ' \xB7 \u0E40\u0E09\u0E1E\u0E32\u0E30 Active' : '') + (r.before.active ? '' : ' \xB7 \u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19')) + '</div>' : '') +
+        (r.op === 'delete' ? '<div><b>\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49</b></div>' : '<div><span class="muted">' + (r.op === 'create' ? '\u0E40\u0E1E\u0E34\u0E48\u0E21' : '\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19') + '</span> <b>' + esc([r.payload.name, r.payload.email, r.payload.role && roleName(r.payload.role), r.payload.orgs && orgTxt(r.payload.orgs), r.payload.mmOrgs && !r.payload.mmOrgs.includes('*') && 'Min/Max: ' + r.payload.mmOrgs.join(', '), r.payload.menus && (r.payload.menus.includes('*') ? '\u0E17\u0E38\u0E01\u0E40\u0E21\u0E19\u0E39\u0E15\u0E32\u0E21\u0E01\u0E25\u0E38\u0E48\u0E21\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C' : '\u0E40\u0E21\u0E19\u0E39: ' + r.payload.menus.map(k => MENU_NAME[k] || k).join(', ') + (r.payload.menuNote ? ' (\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25: ' + r.payload.menuNote + ')' : '')), r.payload.codes && (r.payload.codes.includes('*') ? '\u0E40\u0E2B\u0E47\u0E19\u0E23\u0E2B\u0E31\u0E2A\u0E17\u0E38\u0E01\u0E01\u0E25\u0E38\u0E48\u0E21' : '\u0E23\u0E2B\u0E31\u0E2A\u0E17\u0E35\u0E48\u0E40\u0E2B\u0E47\u0E19: ' + r.payload.codes.map(preLabel).join(', ')), r.payload.activeOnly === true ? '\u0E40\u0E09\u0E1E\u0E32\u0E30\u0E23\u0E2B\u0E31\u0E2A Active' : r.payload.activeOnly === false && r.op !== 'create' ? '\u0E23\u0E2B\u0E31\u0E2A Active + Inactive' : '', r.payload.active === false ? '\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : r.payload.active === true ? '\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19' : '', r.payload.resetPassword ? '\u0E23\u0E35\u0E40\u0E0B\u0E47\u0E15\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19 (\u0E2A\u0E48\u0E07\u0E17\u0E32\u0E07\u0E2D\u0E35\u0E40\u0E21\u0E25)' : ''].filter(Boolean).join(' \xB7 ')) + '</b></div>'))
     : r.sub === 'settings' ? '<div><b>' + esc(DOC_TH[r.path] || r.path) + '</b></div>' + (r.diff && r.diff.length ? '<ul class="rules" style="margin:4px 0">' + r.diff.map(d => '<li>' + esc(d) + '</li>').join('') + '</ul>' : '<div class="muted">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E27\u0E32\u0E21\u0E41\u0E15\u0E01\u0E15\u0E48\u0E32\u0E07\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E14\u0E49</div>')
     : r.sub === 'release' ? '<div>\u0E08\u0E32\u0E01 <b>' + esc(r.from || '-') + '</b> \u2192 <b>' + esc(r.version) + '</b>' + (r.note ? ' \xB7 ' + esc(r.note) : '') + '</div>' : '') + '</div>';
-  const diff = r => r.type === 'admin' ? admDiff(r) : r.type === 'upload' ? upDiff(r) : r.type === 'policy' ? polDiff(r) : r.type === 'category' ? '<div class="rqd"><span class="muted">\u0E40\u0E14\u0E34\u0E21</span> ' + esc([r.before && r.before.cat, r.before && r.before.sub, r.before && r.before.typ].filter(Boolean).join(' \u203A ') || '-') + '<br><span class="muted">\u0E02\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19</span> <b>' + esc([r.data.cat, r.data.sub, r.data.typ].filter(Boolean).join(' \u203A ')) + '</b>' + (r.data.note ? '<br><span class="muted">\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38</span> ' + esc(r.data.note) : '') + (S.byCode.get(r.code) ? '<br><span class="muted">' + esc(S.byCode.get(r.code).desc) + '</span>' : '') + '</div>' : '<div class="rqd">Org. ' + esc(r.org || '-') + ' \xB7 ' + esc(ARC_KIND[r.kind] || r.kind || '') + '</div>';
+  const diff = r => r.type === 'admin' ? admDiff(r) : r.type === 'upload' ? upWarn(r) + upDiff(r) : r.type === 'policy' ? polDiff(r) : r.type === 'category' ? '<div class="rqd"><span class="muted">\u0E40\u0E14\u0E34\u0E21</span> ' + esc([r.before && r.before.cat, r.before && r.before.sub, r.before && r.before.typ].filter(Boolean).join(' \u203A ') || '-') + '<br><span class="muted">\u0E02\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19</span> <b>' + esc([r.data.cat, r.data.sub, r.data.typ].filter(Boolean).join(' \u203A ')) + '</b>' + (r.data.note ? '<br><span class="muted">\u0E2B\u0E21\u0E32\u0E22\u0E40\u0E2B\u0E15\u0E38</span> ' + esc(r.data.note) : '') + (S.byCode.get(r.code) ? '<br><span class="muted">' + esc(S.byCode.get(r.code).desc) + '</span>' : '') + '</div>' : '<div class="rqd">Org. ' + esc(r.org || '-') + ' \xB7 ' + esc(ARC_KIND[r.kind] || r.kind || '') + '</div>';
   m.innerHTML = '<div class="view"><div class="p2head"><h2>Approvals</h2><p>Staff \u0E2A\u0E48\u0E07\u0E04\u0E33\u0E02\u0E2D (\u0E41\u0E01\u0E49\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48 / \u0E25\u0E1A\u0E44\u0E1F\u0E25\u0E4C / \u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34) \u0E41\u0E25\u0E30 Admin \u0E02\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \u2192 Approver \u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E2B\u0E23\u0E37\u0E2D\u0E15\u0E35\u0E01\u0E25\u0E31\u0E1A\u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25 \xB7 \u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E07\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E15\u0E31\u0E27\u0E40\u0E2D\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \xB7 \u0E17\u0E38\u0E01\u0E02\u0E31\u0E49\u0E19\u0E15\u0E2D\u0E19\u0E1A\u0E31\u0E19\u0E17\u0E36\u0E01\u0E43\u0E19 Audit Log</p></div>' +
     '<div class="seg">' + tabs.map(([k, l]) => '<button data-apf="' + k + '" aria-pressed="' + (S.apf === k) + '">' + l + '</button>').join('') + '</div>' +
-    (list.length ? list.map(r => { const [stl, stc] = REQ_ST[r.status] || [r.status, '']; const mine = r.by === me;
+    (list.length ? (() => { /* grouped by topic; uploads / category edits can be approved all at once */
+      const GK = r => r.type === 'upload' ? 'up:' + r.kind : r.type, GO = ['up:value', 'up:minmax', 'up:txn', 'up:erp', 'category', 'trash', 'admin', 'policy'];
+      const GL = { category: '\u0E41\u0E01\u0E49\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48 (Category Review)', trash: '\u0E02\u0E2D\u0E25\u0E1A\u0E44\u0E1F\u0E25\u0E4C', admin: 'Admin \u0E02\u0E2D\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49 / \u0E01\u0E32\u0E23\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32', policy: '\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E15\u0E32\u0E23\u0E32\u0E07\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C' };
+      const gname = g => g.startsWith('up:') ? '\u0E2D\u0E31\u0E1E\u0E42\u0E2B\u0E25\u0E14 ' + (UPK[g.slice(3)] || g.slice(3)) : GL[g] || g; const gi = g => { const i = GO.indexOf(g); return i < 0 ? 99 : i; };
+      const sorted = list.slice().sort((a, b) => gi(GK(a)) - gi(GK(b)) || (b.at || '').localeCompare(a.at || '')); let last = '';
+      return sorted.map(r => { const g = GK(r); let head = '';
+        if (g !== last) { last = g; const inG = sorted.filter(x => GK(x) === g), canAll = cap('approve') && (g.startsWith('up:') || g === 'category') ? inG.filter(x => x.status === 'pending' && x.by !== me) : [];
+          head = '<div class="apgrp"><b>' + esc(gname(g)) + '</b><span class="muted">' + inG.length + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23' + (inG.some(x => x.status === 'pending') ? ' \xB7 \u0E23\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 ' + inG.filter(x => x.status === 'pending').length : '') + '</span>' + (canAll.length > 1 ? '<button class="btn pri sm" data-apall="' + esc(g) + '">\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E17\u0E31\u0E49\u0E07\u0E2B\u0E21\u0E14 (' + canAll.length + ')</button>' : '') + '</div>'; }
+        return head + rqCard(r); }).join(''); })() : '<div class="p2empty"><b>\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23</b>\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34</div>') + '</div>';
+  function rqCard(r) { const [stl, stc] = REQ_ST[r.status] || [r.status, '']; const mine = r.by === me;
       return '<div class="card rq"><div class="rqh"><span class="bdg ' + stc + '">' + stl + '</span><b>' + esc(lbl(r)) + '</b><span class="muted mono" style="margin-left:auto;font-size:12px">' + esc(r.id) + '</span></div>' + diff(r) +
         '<div class="muted" style="font-size:12.5px;margin-top:6px">\u0E2A\u0E48\u0E07\u0E42\u0E14\u0E22 ' + esc((r.byName || r.by) + ' (' + r.by + ')') + ' \xB7 ' + esc(fmtDate(r.at)) + (r.note && r.type !== 'category' ? ' \xB7 \u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25: ' + esc(r.note) : '') + (r.reason ? '<br><b>\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E15\u0E35\u0E01\u0E25\u0E31\u0E1A:</b> ' + esc(r.reason) : '') + '</div>' +
         '<details class="rqhist"><summary class="muted">\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34 (' + (r.history || []).length + ')</summary>' + (r.history || []).map(h => '<div>' + esc(fmtDate(h.at)) + ' \xB7 ' + esc(h.who) + ' \xB7 ' + esc(h.action) + (h.note ? ' \xB7 ' + esc(h.note) : '') + '</div>').join('') + '</details>' +
         '<div class="filters">' + (cap('approve') && r.status === 'pending' && !mine ? '<button class="btn pri" data-rq="approve" data-id="' + r.id + '">\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34</button><button class="btn" data-rq="reject" data-id="' + r.id + '">\u0E15\u0E35\u0E01\u0E25\u0E31\u0E1A</button>' : '') +
-          ((cap('upload') || r.type === 'policy' || r.type === 'admin') && mine && ['pending', 'rejected'].includes(r.status) ? (r.type === 'category' ? '<button class="btn" data-rq="edit" data-id="' + r.id + '">\u0E41\u0E01\u0E49\u0E44\u0E02\u0E41\u0E25\u0E49\u0E27\u0E2A\u0E48\u0E07\u0E43\u0E2B\u0E21\u0E48</button>' : '') + '<button class="btn" data-rq="cancel" data-id="' + r.id + '">\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01\u0E04\u0E33\u0E02\u0E2D</button>' : '') + '</div></div>'; }).join('') : '<div class="p2empty"><b>\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23</b>' + (cap('approve') ? '\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E33\u0E02\u0E2D\u0E23\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34' : '') + '</div>') + '</div>';
+          ((cap('upload') || r.type === 'policy' || r.type === 'admin') && mine && ['pending', 'rejected'].includes(r.status) ? (r.type === 'category' ? '<button class="btn" data-rq="edit" data-id="' + r.id + '">\u0E41\u0E01\u0E49\u0E44\u0E02\u0E41\u0E25\u0E49\u0E27\u0E2A\u0E48\u0E07\u0E43\u0E2B\u0E21\u0E48</button>' : '') + '<button class="btn" data-rq="cancel" data-id="' + r.id + '">\u0E22\u0E01\u0E40\u0E25\u0E34\u0E01\u0E04\u0E33\u0E02\u0E2D</button>' : '') + '</div></div>'; }
   m.querySelectorAll('[data-apf]').forEach(b => b.onclick = () => { S.apf = b.dataset.apf; render(); });
+  m.querySelectorAll('[data-apall]').forEach(b => b.onclick = async () => { /* approve every waiting item of this topic, one by one (press twice) */
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; const t = b.textContent; b.textContent = '\u0E01\u0E14\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19'; setTimeout(() => { if (b.isConnected && b.dataset.sure === '1') { b.dataset.sure = ''; b.textContent = t; } }, 4000); return; }
+    const g = b.dataset.apall, todo = L.filter(x => x.status === 'pending' && x.by !== me && (x.type === 'upload' ? 'up:' + x.kind : x.type) === g).sort((x, y) => (x.at || '').localeCompare(y.at || ''));
+    b.disabled = true; let ok = 0; const bad = [];
+    for (const [i, x] of todo.entries()) { b.textContent = '\u0E01\u0E33\u0E25\u0E31\u0E07\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 ' + (i + 1) + '/' + todo.length + '\u2026'; try { await apiPost('/api/requests/' + x.id + '/approve', {}); ok++; } catch (e) { bad.push((x.partOrg || x.code || x.id) + ': ' + e.message); } }
+    toast('\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E41\u0E25\u0E49\u0E27 ' + ok + ' \u0E23\u0E32\u0E22\u0E01\u0E32\u0E23' + (bad.length ? ' \xB7 \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 ' + bad.length + ' (' + bad[0] + ')' : '')); render();
+  });
   m.querySelectorAll('[data-rq]').forEach(b => b.onclick = async () => {
     const r = S.requests[b.dataset.id] || L.find(x => x.id === b.dataset.id); const act = b.dataset.rq; let body = {};
     if (act === 'reject') { const why = prompt('\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E15\u0E35\u0E01\u0E25\u0E31\u0E1A (\u0E08\u0E33\u0E40\u0E1B\u0E47\u0E19)'); if (!why) return; body.reason = why; }
