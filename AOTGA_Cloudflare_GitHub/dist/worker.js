@@ -2734,7 +2734,7 @@ import { DurableObject } from "cloudflare:workers";
 import process2 from "node:process";
 
 // src/rom.js
-var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.19.0",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
+var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.19.2",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
@@ -2975,6 +2975,7 @@ main .wrap{padding-block:18px 60px}
 .aplist tr.aprow{cursor:pointer}.aplist tr.aprow:hover td{background:var(--surface-2)}.aplist tr.aprow.on td{background:#EEF3FD}.aplist td.nw{white-space:nowrap}.aplist tr.apdet>td{background:#F7F9FC;padding:10px 12px}.aplist tr.apdet .card.rq{margin:0}
 .mtxkey{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12.5px;margin:0 0 8px}.mtxkey i{font-style:normal;font-weight:700;color:#2E7D4F;background:#E3F4E9;border-radius:4px;padding:0 6px;margin-right:5px;font-family:var(--f-mono,monospace)}
 .asofbox{display:flex;flex-direction:column;align-items:flex-end;font-size:12.5px;color:var(--muted);margin-top:6px;width:100%}.asofbox b{color:var(--ink);font-weight:600}
+.xfk{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.xfk>div{border:1px solid var(--line);border-radius:10px;padding:8px 10px}.xfk span{display:block;font-size:12px;color:var(--muted)}.xfk b{display:block;font-size:18px}.xfk b small{font-size:11px;color:var(--muted);font-weight:400}.xfk em{font-style:normal;font-size:12.5px;color:var(--muted)}
 .mvtip{border:1px solid #E8C66A;background:#FFF8E1;border-radius:10px;padding:10px 12px;font-size:13px;color:#5C4813}.mvtip ul{margin:6px 0 0;padding-left:18px}.mvtip li{margin:3px 0}
 @media (max-width:640px){.mvk{grid-template-columns:repeat(2,1fr)}}
 .dtitle{font-size:18px;color:#1B3383;margin:0 0 2px}
@@ -4958,6 +4959,17 @@ function bindStockDrop() {
 }
 // ---- Oracle BI Publisher reports (.xls files that are really HTML) ----
 const MON = { JAN: '01', FEB: '02', MAR: '03', APR: '04', MAY: '05', JUN: '06', JUL: '07', AUG: '08', SEP: '09', OCT: '10', NOV: '11', DEC: '12' };
+/* "As Of Date" of an Oracle report, in any of the ways it is printed: its own row ("FiAs Of Date" | 30-JUN-2026), one cell ("As of Date: 30-JUN-26"), or anywhere in the text */
+function anyDate(s) { s = String(s || '');
+  let m = s.match(/(\\d{1,2})[-\\s]([A-Za-z]{3})[A-Za-z]*[-\\s,]+(\\d{4}|\\d{2})\\b/); if (m && MON[m[2].toUpperCase()]) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return y + '-' + MON[m[2].toUpperCase()] + '-' + m[1].padStart(2, '0'); }
+  m = s.match(/\\b(\\d{4})[-\\/.](\\d{1,2})[-\\/.](\\d{1,2})\\b/); if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+  m = s.match(/\\b(\\d{1,2})[\\/.](\\d{1,2})[\\/.](\\d{4})\\b/); if (m) { let y = +m[3]; if (y > 2400) y -= 543; return y + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'); }
+  return ''; }
+function biAsOf(rows, text) {
+  for (const x of rows) { const i = x.findIndex(c => /as\\s*of/i.test(c || '')); if (i < 0) continue;
+    for (let j = i; j < x.length; j++) { const d = anyDate(j === i ? String(x[j]).replace(/^.*?as\\s*of[^0-9]*/i, '') : x[j]); if (d) return d; } }
+  const m = String(text || '').replace(/<[^>]+>/g, ' ').match(/as\\s*of\\s*date[^0-9A-Za-z]{0,40}([0-9][^<]{0,25})/i); return m ? anyDate(m[1]) : '';
+}
 function oraDate(s) { const m = String(s || '').match(/(\\d{1,2})-([A-Z]{3})-(\\d{4})(?:\\s+(\\d{1,2}:\\d{2}))?/i); return m ? m[3] + '-' + MON[m[2].toUpperCase()] + '-' + m[1].padStart(2, '0') : ''; }
 function biRows(text) {
   const doc = new DOMParser().parseFromString(text, 'text/html'); const out = [];
@@ -4983,8 +4995,9 @@ function parseBIReport(text, fileName) {
     const tr = rows.find(r => /^report total$/i.test(r[0] || '') && r.length >= 5) || rows.filter(r => /^cost group total$/i.test(r[0] || '') && r.length >= 5).reduce((a, r) => a ? a.map((v, i) => i ? (+a[i] || 0) + numv(r[i]) : v) : [r[0], numv(r[1]), numv(r[2]), numv(r[3]), numv(r[4])], null);
     const check = tr ? { sub: numv(tr[1]), rec: numv(tr[2]), int: numv(tr[3]), ext: numv(tr[4]) } : null;
     /* month of the data = the report's "As Of Date" parameter (e.g. run on 01-JUL for 30-JUN); Report Date (the run date) only when there is none */
-    const asOfRow = rows.find(x => x.length >= 2 && x.length <= 4 && /as\\s*of\\s*date/i.test(x[0] || '') && oraDate(x[1]));
-    const asOf = asOfRow ? oraDate(asOfRow[1]) : oraDate(param('FiAs Of Date'));
+    let asOf = biAsOf(rows, text);
+    /* no As Of Date printed: a report run on the 1st\u20133rd shows the stock at the close of the previous month */
+    if (!asOf && date && +date.slice(8, 10) <= 3) { const d = new Date(date.slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(0); asOf = d.toISOString().slice(0, 10); }
     return { kind: 'value', org, date: asOf || date, runDate: date, file: fileName, rows: data, check };
   }
   return { kind: 'unknown', org, date, title, file: fileName, rows: [] };
@@ -5761,8 +5774,8 @@ function viewExec(m) {
         '<div class="dleg">' + [['out', outs.length], ['low', lows.length], ['ok', oks.length], ['over', overs.length]].map(([k, n]) => '<button data-dr="' + k + '"><i style="background:' + ST_COL[k] + '"></i>' + MM_LBL[k] + '<b>' + n.toLocaleString() + '</b><span>' + (planned.length ? Math.round(n / planned.length * 100) : 0) + '%</span></button>').join('') + '</div></div></div>' +
       '<div class="card dc"><h3>\u0E04\u0E27\u0E32\u0E21\u0E40\u0E2A\u0E35\u0E48\u0E22\u0E07\u0E02\u0E2D\u0E07\u0E02\u0E32\u0E14\u0E15\u0E32\u0E21 Org.</h3>' + (stStats.some(x => x.p) ? stStats.filter(x => x.p).sort((a, b) => b.risk - a.risk).slice(0, S.p3.allRisk ? 99 : 8).map(x => { const lv = riskLevel(x.risk); return stackRow('<span title="' + esc(x.s) + '">' + esc(orgLbl(x.s)) + '</span> <span class="bdg ' + lv[1] + '">' + lv[0] + '</span>', [{ n: x.out, c: ST_COL.out, l: MM_LBL.out }, { n: x.low, c: ST_COL.low, l: MM_LBL.low }, { n: x.ok, c: ST_COL.ok, l: MM_LBL.ok }, { n: x.over, c: ST_COL.over, l: MM_LBL.over }], x.out + x.low, 'risk:' + x.s); }).join('') : '<p class="muted">\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E21\u0E35\u0E44\u0E1F\u0E25\u0E4C Min/Max</p>') + (stStats.filter(x => x.p).length > 8 ? '<div class="filters" style="margin-top:6px"><button class="btn sm" id="riskAll">' + (S.p3.allRisk ? '\u0E41\u0E2A\u0E14\u0E07 8 Org. \u0E41\u0E23\u0E01' : '\u0E41\u0E2A\u0E14\u0E07\u0E17\u0E38\u0E01 Org. (' + stStats.filter(x => x.p).length + ')') + '</button></div>' : '') + '</div>' +
     '</div>' +
-    '<div class="dsec">\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48</div>' + txnChart(txn) + xferCard(S.p3.org, txn) +
-      '<div class="card dc full"><h3>\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14</h3>' + hbars(cats.map(([k, v]) => ({ l: esc(k), v, c: '#3F63C4', click: 'cat:' + k })), { fmt: v => '\u0E3F ' + bahtM(v) }) + '</div>' +
+    '<div class="dsec">\u0E01\u0E32\u0E23\u0E40\u0E04\u0E25\u0E37\u0E48\u0E2D\u0E19\u0E44\u0E2B\u0E27\u0E41\u0E25\u0E30\u0E2B\u0E21\u0E27\u0E14\u0E2B\u0E21\u0E39\u0E48</div>' + txnChart(txn) +
+      '<div class="dgrid2"><div class="card dc"><h3>\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32\u0E15\u0E32\u0E21\u0E2B\u0E21\u0E27\u0E14</h3>' + hbars(cats.map(([k, v]) => ({ l: esc(k), v, c: '#3F63C4', click: 'cat:' + k })), { fmt: v => '\u0E3F ' + bahtM(v) }) + '</div>' + (xferCard(S.p3.org, txn) || '') + '</div>' +
     (turnoverOrgChart(S.p3.org) ? '<div class="dsec">\u0E01\u0E32\u0E23\u0E2B\u0E21\u0E38\u0E19\u0E40\u0E27\u0E35\u0E22\u0E19\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32 (Turnover)</div><div class="dgrid2">' + turnoverOrgChart(S.p3.org) + turnoverCard(S.p3.org) + '</div>' : '') +
     '</div>';
   const openKey = k => { if (k.startsWith('bu:')) { S.p3.org = k; return render(); } if (k.startsWith('st:')) { const s = k.slice(3); return openDrill('Org. ' + s + ' ' + stName(s), '\u0E04\u0E07\u0E40\u0E2B\u0E25\u0E37\u0E2D\u0E17\u0E38\u0E01\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 \u0E40\u0E23\u0E35\u0E22\u0E07\u0E15\u0E32\u0E21\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32', R.filter(r => r.st === s).sort((a, b) => b.val - a.val), { value: true }); }
@@ -6277,14 +6290,18 @@ function bindTxnChart(m) {}
 function xferCard(sel, t) {
   if (!t) return '';
   const ms = new Set(t.ms), R = t.R.filter(r => ms.has(r.ym) && /intransit/i.test(r.type || ''));
-  const ship = R.filter(r => /ship/i.test(r.type)), rcpt = R.filter(r => /receipt/i.test(r.type));
-  const sv = a => Math.abs(a.reduce((s, r) => s + (+r.v || 0), 0)), sq = a => Math.abs(a.reduce((s, r) => s + (+r.q || 0), 0));
-  const by = {}; for (const r of R) { const o = by[r.st] || (by[r.st] = { s: 0, r: 0, ns: 0, nr: 0 }); if (/ship/i.test(r.type)) { o.s += Math.abs(+r.v || 0); o.ns++; } else if (/receipt/i.test(r.type)) { o.r += Math.abs(+r.v || 0); o.nr++; } }
-  const rows = Object.entries(by).sort((a, b) => (b[1].s + b[1].r) - (a[1].s + a[1].r));
-  return '<div class="card dc full xfc"><div class="ovhead"><div><h3>\u0E01\u0E32\u0E23\u0E42\u0E2D\u0E19\u0E22\u0E49\u0E32\u0E22\u0E23\u0E30\u0E2B\u0E27\u0E48\u0E32\u0E07 Org. (Intransit)</h3><p class="muted">12 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 ' + esc(t.range) + ' \xB7 Intransit Shipment = \u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01\u0E44\u0E1B Org. \u0E2D\u0E37\u0E48\u0E19 \xB7 Intransit Receipt = \u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32\u0E08\u0E32\u0E01 Org. \u0E2D\u0E37\u0E48\u0E19</p></div></div>' +
-    (R.length ? '<div class="txk"><div><span><i style="background:#E0962B"></i>\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01 (Intransit Shipment)</span><b>\u0E3F ' + bahtM(sv(ship)) + '</b><small class="muted">' + ship.length.toLocaleString() + ' \u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14 \xB7 ' + Math.round(sq(ship)).toLocaleString() + ' \u0E2B\u0E19\u0E48\u0E27\u0E22</small></div><div><span><i style="background:#3A9BD5"></i>\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32 (Intransit Receipt)</span><b>\u0E3F ' + bahtM(sv(rcpt)) + '</b><small class="muted">' + rcpt.length.toLocaleString() + ' \u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14 \xB7 ' + Math.round(sq(rcpt)).toLocaleString() + ' \u0E2B\u0E19\u0E48\u0E27\u0E22</small></div><div><span>\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01 \u2212 \u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32</span><b>\u0E3F ' + bahtM(Math.abs(sv(ship) - sv(rcpt))) + '</b><small class="muted">\u0E2A\u0E48\u0E27\u0E19\u0E15\u0E48\u0E32\u0E07 = \u0E02\u0E2D\u0E07\u0E17\u0E35\u0E48\u0E22\u0E31\u0E07\u0E2D\u0E22\u0E39\u0E48\u0E23\u0E30\u0E2B\u0E27\u0E48\u0E32\u0E07\u0E17\u0E32\u0E07 \u0E2B\u0E23\u0E37\u0E2D\u0E23\u0E31\u0E1A\u0E15\u0E48\u0E32\u0E07\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32</small></div></div>' +
-      '<div class="scrollx"><table class="tbl mini"><thead><tr><th>Org.</th><th class="num">\u0E2A\u0E48\u0E07\u0E2D\u0E2D\u0E01 (\u0E3F)</th><th class="num">\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14</th><th class="num">\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32 (\u0E3F)</th><th class="num">\u0E1A\u0E23\u0E23\u0E17\u0E31\u0E14</th></tr></thead><tbody>' + rows.map(([st, o]) => '<tr><td><b>' + esc(st) + '</b> <span class="muted">' + esc(orgShort(st)) + '</span></td><td class="num">' + baht(o.s) + '</td><td class="num">' + o.ns.toLocaleString() + '</td><td class="num">' + baht(o.r) + '</td><td class="num">' + o.nr.toLocaleString() + '</td></tr>').join('') + '</tbody></table></div>'
-      : '<div class="muted">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23 Intransit Shipment / Intransit Receipt \u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49</div>') + '</div>';
+  /* Oracle books each transfer as a pair of lines (+ / \u2212): count only the line that leaves (shipment) or arrives (receipt) */
+  const out = r => /ship/i.test(r.type) && (+r.q < 0 || +r.v < 0), inn = r => /receipt/i.test(r.type) && (+r.q > 0 || +r.v > 0);
+  const tot = { oq: 0, ov: 0, iq: 0, iv: 0 }, by = {};
+  for (const r of R) { const o = by[r.st] || (by[r.st] = { oq: 0, ov: 0, iq: 0, iv: 0 });
+    if (out(r)) { const q = Math.abs(+r.q || 0), v = Math.abs(+r.v || 0); o.oq += q; o.ov += v; tot.oq += q; tot.ov += v; }
+    else if (inn(r)) { const q = Math.abs(+r.q || 0), v = Math.abs(+r.v || 0); o.iq += q; o.iv += v; tot.iq += q; tot.iv += v; } }
+  const rows = Object.entries(by).filter(([, o]) => o.ov || o.iv).sort((a, b) => (b[1].ov + b[1].iv) - (a[1].ov + a[1].iv));
+  const n = v => Math.round(v).toLocaleString();
+  return '<div class="card dc xfc"><h3>\u0E01\u0E32\u0E23\u0E42\u0E2D\u0E19\u0E22\u0E49\u0E32\u0E22\u0E23\u0E30\u0E2B\u0E27\u0E48\u0E32\u0E07 Org.</h3><p class="muted" style="margin:0 0 8px;font-size:12.5px">12 \u0E40\u0E14\u0E37\u0E2D\u0E19\u0E25\u0E48\u0E32\u0E2A\u0E38\u0E14 ' + esc(t.range) + ' \xB7 Intransit Shipment / Intransit Receipt</p>' +
+    (rows.length ? '<div class="xfk"><div><span>\u0E42\u0E2D\u0E19\u0E2D\u0E2D\u0E01</span><b>' + n(tot.oq) + ' <small>\u0E2B\u0E19\u0E48\u0E27\u0E22</small></b><em>\u0E3F ' + bahtM(tot.ov) + '</em></div><div><span>\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32</span><b>' + n(tot.iq) + ' <small>\u0E2B\u0E19\u0E48\u0E27\u0E22</small></b><em>\u0E3F ' + bahtM(tot.iv) + '</em></div></div>' +
+      '<div class="scrollx" style="max-height:260px"><table class="tbl mini"><thead><tr><th>Org.</th><th class="num">\u0E42\u0E2D\u0E19\u0E2D\u0E2D\u0E01<br>\u0E08\u0E33\u0E19\u0E27\u0E19</th><th class="num">\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32</th><th class="num">\u0E23\u0E31\u0E1A\u0E40\u0E02\u0E49\u0E32<br>\u0E08\u0E33\u0E19\u0E27\u0E19</th><th class="num">\u0E21\u0E39\u0E25\u0E04\u0E48\u0E32</th></tr></thead><tbody>' + rows.map(([st, o]) => '<tr><td><b>' + esc(st) + '</b></td><td class="num">' + n(o.oq) + '</td><td class="num">' + n(o.ov) + '</td><td class="num">' + n(o.iq) + '</td><td class="num">' + n(o.iv) + '</td></tr>').join('') + '</tbody></table></div>'
+      : '<div class="muted">\u0E44\u0E21\u0E48\u0E21\u0E35\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23\u0E42\u0E2D\u0E19\u0E22\u0E49\u0E32\u0E22\u0E43\u0E19\u0E0A\u0E48\u0E27\u0E07\u0E19\u0E35\u0E49</div>') + '</div>';
 }
 
 // --- PO Receipt / Expense pages ---
