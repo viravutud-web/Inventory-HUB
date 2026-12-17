@@ -2734,7 +2734,7 @@ import { DurableObject } from "cloudflare:workers";
 import process2 from "node:process";
 
 // src/rom.js
-var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.19.3",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
+var R = { "/app/package.json": '{\n  "name": "aotga-inventory-hub",\n  "version": "2.19.4",\n  "private": true,\n  "description": "\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA \u2013 web server (no external packages)",\n  "main": "server.js",\n  "engines": {\n    "node": ">=18"\n  },\n  "scripts": {\n    "start": "node server.js",\n    "test:security": "node tests/security-test.js http://localhost:8080"\n  }\n}\n', "/app/public/index.html": `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0E23\u0E30\u0E1A\u0E1A\u0E1A\u0E23\u0E34\u0E2B\u0E32\u0E23\u0E27\u0E31\u0E2A\u0E14\u0E38\u0E41\u0E25\u0E30\u0E2A\u0E34\u0E19\u0E04\u0E49\u0E32\u0E04\u0E07\u0E04\u0E25\u0E31\u0E07 AOTGA</title><link rel="icon" href="/static/logo.webp"><style>[hidden]{display:none!important}body{margin:0}img{max-width:100%}</style></head><body><title>AOTGA Item Finder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
@@ -7482,14 +7482,45 @@ var wrapT = (t) => t && typeof t === "object" && t.unref ? t : { id: t, unref() 
 }, [Symbol.toPrimitive]() {
   return this.id;
 } };
-globalThis.setInterval = (...a) => wrapT(_si(...a));
+var IVS = [];
+globalThis.setInterval = (fn, ms, ...a) => {
+  const rec = { fn, ms, a, id: _si(fn, ms, ...a), live: true };
+  IVS.push(rec);
+  return { rec, get id() {
+    return rec.id;
+  }, unref() {
+    return this;
+  }, ref() {
+    return this;
+  }, hasRef() {
+    return false;
+  }, [Symbol.toPrimitive]() {
+    return rec.id;
+  } };
+};
 globalThis.setTimeout = (...a) => wrapT(_st(...a));
-globalThis.clearInterval = (t) => _ci(t && typeof t === "object" && "id" in t ? t.id : t);
+globalThis.clearInterval = (t) => {
+  if (t && t.rec) {
+    t.rec.live = false;
+    _ci(t.rec.id);
+  } else _ci(t && typeof t === "object" && "id" in t ? t.id : t);
+};
 globalThis.clearTimeout = (t) => _ct(t && typeof t === "object" && "id" in t ? t.id : t);
 var started = false;
+var bootedId = "";
 function boot(ctx, env) {
-  if (started) return;
+  const id = String(ctx.id);
+  if (started) {
+    if (id !== bootedId) return false;
+    setSql(ctx.storage.sql);
+    for (const r of IVS) if (r.live) {
+      _ci(r.id);
+      r.id = _si(r.fn, r.ms, ...r.a);
+    }
+    return true;
+  }
   started = true;
+  bootedId = id;
   setSql(ctx.storage.sql);
   setRom(rom_default);
   const pe = process2.env || (process2.env = {});
@@ -7515,16 +7546,18 @@ function boot(ctx, env) {
   };
   (0, import_load.default)();
   if (S.onListen) S.onListen();
+  return true;
 }
 var AotgaServer = class extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.ok = false;
     ctx.blockConcurrencyWhile(async () => {
-      boot(ctx, env);
+      this.ok = boot(ctx, env);
     });
   }
   async fetch(request2) {
-    if (!S.app) return new Response("server not ready", { status: 503 });
+    if (!S.app || !this.ok) return new Response(JSON.stringify({ error: "\u0E23\u0E30\u0E1A\u0E1A\u0E01\u0E33\u0E25\u0E31\u0E07\u0E40\u0E23\u0E34\u0E48\u0E21\u0E43\u0E2B\u0E21\u0E48 \u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07\u0E43\u0E19 1 \u0E19\u0E32\u0E17\u0E35" }), { status: 503, headers: { "content-type": "application/json; charset=utf-8" } });
     const x = toNode(request2);
     try {
       S.app(x.req, x.res);
